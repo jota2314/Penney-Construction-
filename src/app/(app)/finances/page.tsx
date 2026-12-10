@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Header } from "@/components/layout/header";
 import { requireAuth } from "@/lib/auth/require-auth";
-import { canSeeBoardMoney, isJorge } from "@/lib/auth/role-access";
+import { canSeeBoardMoney, canViewCeoDashboard } from "@/lib/auth/role-access";
 import { getFinanceWorkspace } from "@/lib/finance/workspace-data";
 import { ProjectHealthWorkspace } from "@/components/finances/project-health-workspace";
 import { CollectionsWorkspace } from "@/components/finances/collections-workspace";
@@ -198,7 +198,7 @@ export default async function FinancePage({
               </Link>
             );
           })}
-          {isJorge(user.email) && (
+          {canViewCeoDashboard(user.email) && (
             <Link href="/finances/preview" className="ml-auto shrink-0 self-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold hover:bg-muted">
               Try the new design
             </Link>

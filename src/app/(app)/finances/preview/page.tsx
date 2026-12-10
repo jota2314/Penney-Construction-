@@ -4,13 +4,13 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Header } from "@/components/layout/header";
 import { requireAuth } from "@/lib/auth/require-auth";
-import { isJorge } from "@/lib/auth/role-access";
+import { canViewCeoDashboard } from "@/lib/auth/role-access";
 import { CloseView, HomeView, JobsView, MoneyInView, MoneyOutView } from "@/components/finances/preview/views";
 
 export const metadata: Metadata = { title: "Finances, new design | Penney Construction" };
 
 /**
- * Design preview of a simpler Finances page. Jorge only (email allowlist, the
+ * Design preview of a simpler Finances page. Jorge + Ryan (CEO allowlist, the
  * same gate as the other Jorge-only sections); everyone else is sent back to
  * the current page. Read-only: it reuses the current loaders and links into
  * the existing invoice, bill and Weekly Close workflows for every action.
@@ -60,7 +60,7 @@ function Skeleton() {
 
 export default async function FinancePreviewPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const user = await requireAuth();
-  if (!isJorge(user.email)) redirect("/finances");
+  if (!canViewCeoDashboard(user.email)) redirect("/finances");
   const params = await searchParams;
   const current = VIEWS.find((v) => v.key === params.view) ?? VIEWS[0];
   const today = new Intl.DateTimeFormat("en-US", {
@@ -73,7 +73,7 @@ export default async function FinancePreviewPage({ searchParams }: { searchParam
       <div className="font-[family-name:var(--font-archivo)]">
         <div className="border-b bg-muted/30">
           <p className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-2 text-[13px] text-muted-foreground sm:px-6 lg:px-8">
-            <span>New design preview. Only you can see this page. Same live numbers as the current one.</span>
+            <span>New design preview. Only Jorge and Ryan can see this page. Same live numbers as the current one.</span>
             <Link href="/finances" className="font-semibold text-foreground underline underline-offset-4">Back to the current Finances</Link>
           </p>
         </div>
