@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Header } from "@/components/layout/header";
 import { requireAuth } from "@/lib/auth/require-auth";
-import { canSeeBoardMoney } from "@/lib/auth/role-access";
+import { canSeeBoardMoney, isJorge } from "@/lib/auth/role-access";
 import { getFinanceWorkspace } from "@/lib/finance/workspace-data";
 import { ProjectHealthWorkspace } from "@/components/finances/project-health-workspace";
 import { CollectionsWorkspace } from "@/components/finances/collections-workspace";
@@ -198,6 +198,11 @@ export default async function FinancePage({
               </Link>
             );
           })}
+          {isJorge(user.email) && (
+            <Link href="/finances/preview" className="ml-auto shrink-0 self-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold hover:bg-muted">
+              Try the new design
+            </Link>
+          )}
         </div>
       </nav>
       <main className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 p-4 pb-24 sm:p-6 lg:p-8">
