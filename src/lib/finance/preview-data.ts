@@ -63,7 +63,9 @@ export const getBankYear = cache(async () => {
 
   const tieOut = statement.months
     .filter((m) => !m.provisional && m.bankCount > 0)
-    .map((m) => ({ key: m.key, bank: m.deposits, app: m.recordedReceipts, diff: m.recordedReceipts - m.deposits }));
+    // Bank side is deposits less returned (bounced) checks: a bounced check is
+    // a negative receipt in the app, so it has to come off the bank side too.
+    .map((m) => ({ key: m.key, bank: m.cashIn, app: m.recordedReceipts, diff: m.recordedReceipts - m.cashIn }));
 
   return { today, statement, unmatched, tieOut };
 });
