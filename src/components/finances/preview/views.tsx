@@ -2,22 +2,26 @@ import Link from "next/link";
 import { getFinanceWorkspace } from "@/lib/finance/workspace-data";
 import { getCollectionPace } from "@/lib/finance/collection-pace";
 import { getOverheadReport } from "@/lib/finance/overhead";
-import { getBankYear, getLockedMonths } from "@/lib/finance/preview-data";
+import { billLedger, getBankYear, getExpenseLedger, getIncomeLedger, getLockedMonths, getSpendingNow, weekStart } from "@/lib/finance/preview-data";
+import { TransactionSearch } from "@/components/finances/transaction-search";
+import { Ledger } from "./ledger";
 import { healthFor, isActionableCollection, isOpenJob, total, underbilledBy, wipFor } from "@/lib/finance/workspace-model";
-import { BAD, Chip, Empty, Figure, IN, Meter, Panel, RowLink, WARN, day, dayShort, monthName, short, usd, usd0 } from "./kit";
+import { BAD, Chip, Empty, Figure, IN, Meter, Panel, RowLink, Tabs, WARN, day, dayShort, monthName, short, usd, usd0 } from "./kit";
 
 /**
  * The five views of the Finances design preview. Every number comes from the
  * same loaders the current Finances tabs use; nothing here writes a record.
  */
 
-const view = (key: string) => (key === "home" ? "/finances/preview" : `/finances/preview?view=${key}`);
+const view = (key: string, tab?: string) => (key === "home" ? "/finances/preview" : `/finances/preview?view=${key}${tab ? `&tab=${tab}` : ""}`);
+type Spending = Awaited<ReturnType<typeof getSpendingNow>>;
+const change = (now: number, before: number) => (before > 0 ? `${now >= before ? "+" : "−"}${Math.abs(Math.round(((now - before) / before) * 100))}%` : null);
 const toCents = (dollars: number) => Math.round(dollars * 100);
 
 /* ------------------------------------------------------------------ Home */
 
 export async function HomeView() {
-  const [data, pace, bankYear] = await Promise.all([getFinanceWorkspace(), getCollectionPace(), getBankYear()]);
+  const [data, pace, bankYear, spend] = await Promise.all([getFinanceWorkspace(), getCollectionPace(), getBankYear(), getSpendingNow().catch(() => null)]);
   const { statement, tieOut, unmatched } = bankYear;
 
   const open = data.collections.filter(isActionableCollection);
@@ -39,7 +43,7 @@ export async function HomeView() {
 
   const todo = [
     { label: "Invoices past due", count: pastDue.length, amount: total(pastDue, (r) => r.balance), href: view("in"), tone: BAD },
-    { label: "Bills waiting for approval", count: awaiting.length, amount: total(awaiting, (b) => toCents(b.amount)), href: view("out"), tone: "" },
+    { label: "Bills waiting for approval", count: awaiting.length, amount: total(awaiting, (b) => toCents(b.amount)), href: view("out", "bills"), tone: "" },
     { label: "Jobs losing money or over budget", count: atRisk.length, amount: null, href: view("jobs"), tone: BAD },
     { label: "Duplicates and wrong-job records", count: data.attention.length, amount: total(data.attention, (a) => a.amount), href: view("close"), tone: WARN },
     { label: "Bank lines with no linked record", count: openLines, amount: openLineCents, href: view("close"), tone: WARN },
@@ -66,6 +70,14 @@ export async function HomeView() {
           </div>
         </div>
       </section>
+
+      <TransactionSearch />
+
+      {spend && (
+        <Panel title="Spending right now" note="Bills by bill date plus crew wages from the clock" action={{ label: "See it by day and by line", href: view("out") }}>
+          <SpendFigures spend={spend} />
+        </Panel>
+      )}
 
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <Panel title={`${statement.year} at the bank`} action={{ label: "Full cash flow", href: "/finances?section=cash" }}
@@ -160,8 +172,9 @@ export async function HomeView() {
 
 /* -------------------------------------------------------------- Money in */
 
-export async function MoneyInView() {
-  const [data, pace] = await Promise.all([getFinanceWorkspace(), getCollectionPace()]);
+export async function MoneyInView({ tab }: { tab?: string }) {
+  const [data, pace, income] = await Promise.all([getFinanceWorkspace(), getCollectionPace(), getIncomeLedger()]);
+  const current = tab === "all" ? "all" : "owed";
   const open = data.collections.filter(isActionableCollection)
     .sort((a, b) => b.daysLate - a.daysLate || b.daysWaiting - a.daysWaiting || b.balance - a.balance);
   const owed = total(open, (r) => r.balance);
@@ -203,6 +216,18 @@ export async function MoneyInView() {
         )}
       </section>
 
+      <Tabs label="Money in" current={current} tabs={[
+        { key: "owed", label: "Owed to us", href: view("in"), count: String(open.length) },
+        { key: "all", label: "Every payment received", href: view("in", "all"), count: income.rows.length.toLocaleString("en-US") },
+      ]} />
+
+      {current === "all" ? (
+        <Panel title="Every payment received" note={`${income.today.slice(0, 4)} so far. Type to search; the total follows what is on screen.`}
+          action={{ label: "Record a payment", href: "/finances?section=activity" }}>
+          <Ledger rows={income.rows} today={income.today} noun="payments" tagLabel="Type" moneyIn
+            searchHint="Search by job, payer, check number, amount or date" />
+        </Panel>
+      ) : (
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <Panel title="Who owes us" note="Latest first by how late, then how long it has waited"
           action={{ label: "Send reminders", href: "/finances?section=collections" }}>
@@ -237,7 +262,7 @@ export async function MoneyInView() {
         </Panel>
 
         <div className="space-y-6">
-          <Panel title="Last six months" note="Recorded receipts by received date" action={{ label: "All income", href: "/finances?section=income" }}>
+          <Panel title="Last six months" note="Recorded receipts by received date" action={{ label: "Every payment", href: view("in", "all") }}>
             <ul className="space-y-3">
               {pace.months.map((m) => (
                 <li key={m.key}>
@@ -264,108 +289,201 @@ export async function MoneyInView() {
           </Panel>
         </div>
       </div>
+      )}
     </div>
   );
 }
 
 /* ------------------------------------------------------------- Money out */
 
-export async function MoneyOutView() {
-  const [data, bankYear] = await Promise.all([getFinanceWorkspace(), getBankYear()]);
+/** Today, this week and this month, each against the period before it. */
+function SpendFigures({ spend }: { spend: Spending }) {
+  const weekChange = change(spend.week.total, spend.lastWeek.total);
+  const monthChange = change(spend.monthToDate.total, spend.lastMonthToDate.total);
+  return (
+    <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+      <Figure label="Today" value={usd(spend.day.total)}
+        note={<>{usd0(spend.day.bills)} bills, {usd0(spend.day.wages)} crew wages{spend.onClock > 0 && <>. {spend.onClock} still on the clock, counted when they clock out</>}</>} />
+      <Figure label="This week so far" value={usd(spend.week.total)}
+        note={<>{usd0(spend.week.bills)} bills, {usd0(spend.week.wages)} wages for {spend.week.hours.toLocaleString("en-US")} hours. Last week {usd0(spend.lastWeek.total)}{weekChange ? ` (${weekChange})` : ""}</>} />
+      <Figure label={`${monthName(spend.month.key)} so far`} value={usd(spend.monthToDate.total)}
+        note={<>Same days last month {usd0(spend.lastMonthToDate.total)}{monthChange ? ` (${monthChange})` : ""}</>} />
+      <Figure label={`${monthName(spend.month.key)} bills not paid yet`} value={usd(spend.month.unpaid)} tone={spend.month.unpaid ? WARN : ""}
+        note={`${spend.month.billCount} bills dated this month`} />
+    </div>
+  );
+}
+
+function SpendingNow({ spend }: { spend: Spending }) {
+  const peak = Math.max(1, ...spend.days.map((d) => d.bills + d.wages));
+  const top = Math.max(1, ...spend.lines.map((l) => Math.max(l.cents, l.last)));
+  const weekday = (iso: string) => ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"][new Date(`${iso}T12:00:00Z`).getUTCDay()];
+  return (
+    <div className="space-y-6">
+      <section className="rounded-2xl border bg-card p-5 sm:p-7">
+        <SpendFigures spend={spend} />
+      </section>
+
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <Panel title="Last 14 days" note="Each bar is one day">
+          <div className="flex gap-4 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-foreground/70" />Bills</span>
+            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />Crew wages</span>
+          </div>
+          <div className="mt-4 overflow-x-auto">
+            <div className="grid min-w-[520px] grid-cols-[repeat(14,minmax(0,1fr))] gap-x-1.5">
+              {spend.days.map((d) => {
+                const sum = d.bills + d.wages;
+                return (
+                  <div key={d.day} className="min-w-0 text-center">
+                    <div className="flex h-36 flex-col justify-end border-b" role="img" aria-label={`${dayShort(d.day)}: ${usd0(sum)}`}>
+                      <div className="mx-auto w-3/4 max-w-7 rounded-t bg-amber-500" style={{ height: `${(d.wages / peak) * 100}%` }} />
+                      <div className={`mx-auto w-3/4 max-w-7 bg-foreground/70 ${d.wages ? "" : "rounded-t"}`} style={{ height: `${(Math.max(0, d.bills) / peak) * 100}%` }} />
+                    </div>
+                    <p className={`mt-1.5 text-[11px] ${d.day === spend.today ? "font-bold" : "text-muted-foreground"}`}>{weekday(d.day)} {Number(d.day.slice(8, 10))}</p>
+                    <p className="text-[11px] font-semibold tabular-nums">{sum ? short(sum) : ""}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
+            Bills land on their bill date, so a day can grow as more bills are entered. Crew wages are clock hours at each person&rsquo;s rate, before payroll taxes.
+          </p>
+        </Panel>
+
+        <Panel title={`Where ${monthName(spend.month.key)} is going`} note={`The thin line is all of ${monthName(spend.lastMonth.key)}`}
+          action={{ label: "Month-end check", href: "/finances?section=cash" }}>
+          {spend.lines.length ? (
+            <ul className="space-y-3.5">
+              {spend.lines.map((l) => (
+                <li key={l.key}>
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="min-w-0 truncate">{l.label}</span>
+                    <span className="shrink-0 tabular-nums"><span className="font-semibold">{usd0(l.cents)}</span><span className="text-muted-foreground"> / {usd0(l.last)}</span></span>
+                  </div>
+                  <div className="mt-1.5"><Meter value={l.cents} max={top} label={`${l.label} this month: ${usd0(l.cents)}`} /></div>
+                  <div className="mt-1"><Meter value={l.last} max={top} tone="bg-foreground/25" label={`${l.label} last month: ${usd0(l.last)}`} /></div>
+                </li>
+              ))}
+            </ul>
+          ) : <Empty>Nothing recorded this month or last month yet.</Empty>}
+          <p className="mt-4 text-sm tabular-nums">
+            <span className="text-muted-foreground">{monthName(spend.month.key)} total </span><span className="font-bold">{usd(spend.month.total)}</span>
+            <span className="text-muted-foreground">, all of {monthName(spend.lastMonth.key)} {usd0(spend.lastMonth.total)}</span>
+          </p>
+          {spend.month.missingRateHours > 0 && (
+            <p className={`mt-2 text-[13px] ${WARN}`}>{spend.month.missingRateHours} crew hours this month have no pay rate, so their wages are missing from these totals.</p>
+          )}
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+export async function MoneyOutView({ tab }: { tab?: string }) {
+  const current = tab === "bills" || tab === "all" || tab === "year" ? tab : "now";
+  const [data, bankYear, expenses] = await Promise.all([getFinanceWorkspace(), getBankYear(), getExpenseLedger()]);
   const year = Number(bankYear.today.slice(0, 4));
-  const overhead = await getOverheadReport(year).catch(() => null);
   const { statement } = bankYear;
   const bills = data.bills.bills;
   const awaiting = bills.filter((b) => !b.approved);
   const overdue = bills.filter((b) => (b.overdueDays ?? 0) > 0);
-  const topOut = Math.max(1, ...statement.outflows.map((o) => o.amount));
-  const topCat = Math.max(1, ...(overhead?.categories ?? []).map((c) => c.total));
+  const billRows = billLedger(bills, data.bills.review);
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border bg-card p-5 sm:p-7">
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          <Figure size="lg" label="We owe vendors" value={usd(toCents(data.bills.total))} note={`${bills.length} reviewed open bills`} />
-          <Figure label="Waiting for approval" value={usd(total(awaiting, (b) => toCents(b.amount)))} note={`${awaiting.length} bills`} tone={awaiting.length ? WARN : ""} />
-          <Figure label="Past their due date" value={usd(total(overdue, (b) => toCents(b.amount)))} note={`${overdue.length} bills`} tone={overdue.length ? BAD : ""} />
-          <Figure label="Still in review" value={usd(toCents(data.bills.reviewBalance))} note={`${data.bills.review.length} bills, not counted as owed yet`} />
-        </div>
-      </section>
+      <Tabs label="Money out" current={current} tabs={[
+        { key: "now", label: "Spending now", href: view("out") },
+        { key: "bills", label: "Bills to pay", href: view("out", "bills"), count: String(billRows.length) },
+        { key: "all", label: "Every expense", href: view("out", "all"), count: expenses.rows.length.toLocaleString("en-US") },
+        { key: "year", label: "Year and overhead", href: view("out", "year") },
+      ]} />
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-        <Panel title="Bills to pay" note="Oldest due date first" action={{ label: "Add a bill", href: "/finances?section=activity" }}>
-          {bills.length ? (
-            <ul className="divide-y">
-              {bills.map((b) => (
-                <li key={b.id}>
-                  <RowLink href={`/spent/${b.id}`}>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">{b.vendor}</p>
-                      <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{b.projects.join(", ")}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-4">
-                      <Chip tone={b.approved ? "good" : "warn"}>{b.approved ? "Approved" : "Needs approval"}</Chip>
-                      <div className="text-right">
-                        <p className="text-sm font-bold tabular-nums">{usd(toCents(b.amount))}</p>
-                        <p className={`mt-0.5 text-[13px] ${(b.overdueDays ?? 0) > 0 ? BAD : "text-muted-foreground"}`}>
-                          {b.dueDate ? ((b.overdueDays ?? 0) > 0 ? `${b.overdueDays} days late` : `Due ${dayShort(b.dueDate)}`) : "No due date"}
-                        </p>
-                      </div>
-                    </div>
-                  </RowLink>
-                </li>
-              ))}
-            </ul>
-          ) : <Empty>No reviewed bills are open. Bills still in review are listed on the Bills tab of the current page.</Empty>}
-          {data.bills.review.length > 0 && (
+      {current === "now" && <SpendingNow spend={await getSpendingNow()} />}
+
+      {current === "bills" && (
+        <>
+          <section className="rounded-2xl border bg-card p-5 sm:p-7">
+            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+              <Figure size="lg" label="We owe vendors" value={usd(toCents(data.bills.total))} note={`${bills.length} reviewed open bills`} />
+              <Figure label="Waiting for approval" value={usd(total(awaiting, (b) => toCents(b.amount)))} note={`${awaiting.length} bills`} tone={awaiting.length ? WARN : ""} />
+              <Figure label="Past their due date" value={usd(total(overdue, (b) => toCents(b.amount)))} note={`${overdue.length} bills`} tone={overdue.length ? BAD : ""} />
+              <Figure label="Still in review" value={usd(toCents(data.bills.reviewBalance))} note={`${data.bills.review.length} bills, not counted as owed yet`} />
+            </div>
+          </section>
+          <Panel title="Bills to pay" note="Every open bill, with the ones still in review. Open one to approve it or mark it paid."
+            action={{ label: "Add a bill", href: "/finances?section=activity" }}>
+            <Ledger rows={billRows} today={bankYear.today} noun="open bills" tagLabel="Approval" periods={false} dateLabel="due"
+              searchHint="Search by vendor, job, invoice number or amount" />
+          </Panel>
+        </>
+      )}
+
+      {current === "all" && (
+        <Panel title="Every expense" note={`Bills and receipts dated in ${year}. Type to search; the total follows what is on screen.`}
+          action={{ label: "Add a bill", href: "/finances?section=activity" }}>
+          <Ledger rows={expenses.rows} today={expenses.today} noun="bills" tagLabel="Category"
+            searchHint="Search by vendor, job, invoice number, amount or date" />
+          {expenses.undated > 0 && (
             <p className="mt-4 text-[13px] text-muted-foreground">
-              <Link href="/finances?section=bills" className="font-semibold text-foreground underline underline-offset-4">{data.bills.review.length} bills are still in review</Link> for a missing job, budget line or amount.
+              {expenses.undated} more {expenses.undated === 1 ? "bill has" : "bills have"} no bill date and cannot be placed in a period.{" "}
+              <Link href="/finances?section=expenses" className="font-semibold text-foreground underline underline-offset-4">See them on the current Expenses tab</Link>.
             </p>
           )}
         </Panel>
+      )}
 
-        <div className="space-y-6">
-          <Panel title={`Where ${year} money went`} note="Paid from Eastern checking" action={{ label: "All expenses", href: "/finances?section=expenses" }}>
-            {statement.outflows.length ? (
-              <ul className="space-y-3">
-                {statement.outflows.map((o) => (
-                  <li key={o.key}>
-                    <div className="flex items-baseline justify-between gap-3 text-sm">
-                      <span className="min-w-0 truncate">{o.label}</span>
-                      <span className="shrink-0 font-semibold tabular-nums">{usd0(o.amount)}</span>
-                    </div>
-                    <div className="mt-1.5"><Meter value={o.amount} max={topOut} label={`${o.label}: ${usd0(o.amount)}`} /></div>
-                  </li>
-                ))}
-              </ul>
-            ) : <Empty>No bank withdrawals loaded this year.</Empty>}
-          </Panel>
+      {current === "year" && <YearOut year={year} outflows={statement.outflows} />}
+    </div>
+  );
+}
 
-          <Panel title="Overhead" note="Running the company, kept apart from job cost" action={{ label: "Full report", href: "/finances?section=overhead" }}>
-            {overhead ? (
-              <>
-                <div className="grid grid-cols-2 gap-5">
-                  <Figure label={`${year} so far`} value={usd0(toCents(overhead.totalOverhead))}
-                    note={overhead.pctOfRevenue !== null ? `${overhead.pctOfRevenue.toFixed(1)}% of revenue` : undefined} />
-                  <Figure label="Monthly average" value={usd0(toCents(overhead.monthlyAverage))}
-                    note={overhead.runRate !== null ? `Last full month ${usd0(toCents(overhead.runRate))}` : undefined} />
+async function YearOut({ year, outflows }: { year: number; outflows: { key: string; label: string; amount: number }[] }) {
+  const overhead = await getOverheadReport(year).catch(() => null);
+  const topOut = Math.max(1, ...outflows.map((o) => o.amount));
+  const topCat = Math.max(1, ...(overhead?.categories ?? []).map((c) => c.total));
+  return (
+    <div className="grid items-start gap-6 xl:grid-cols-2">
+      <Panel title={`Where ${year} money went`} note="Paid from Eastern checking" action={{ label: "Full cash flow", href: "/finances?section=cash" }}>
+        {outflows.length ? (
+          <ul className="space-y-3">
+            {outflows.map((o) => (
+              <li key={o.key}>
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="min-w-0 truncate">{o.label}</span>
+                  <span className="shrink-0 font-semibold tabular-nums">{usd0(o.amount)}</span>
                 </div>
-                <ul className="mt-5 space-y-3">
-                  {overhead.categories.slice(0, 6).map((c) => (
-                    <li key={c.label}>
-                      <div className="flex items-baseline justify-between gap-3 text-sm">
-                        <span className="min-w-0 truncate">{c.label}</span>
-                        <span className="shrink-0 font-semibold tabular-nums">{usd0(toCents(c.total))}</span>
-                      </div>
-                      <div className="mt-1.5"><Meter value={c.total} max={topCat} label={`${c.label}: ${usd0(toCents(c.total))}`} /></div>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : <Empty>The overhead report could not load. Open the full report to retry.</Empty>}
-          </Panel>
-        </div>
-      </div>
+                <div className="mt-1.5"><Meter value={o.amount} max={topOut} label={`${o.label}: ${usd0(o.amount)}`} /></div>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty>No bank withdrawals loaded this year.</Empty>}
+      </Panel>
+
+      <Panel title="Overhead" note="Running the company, kept apart from job cost" action={{ label: "Full report", href: "/finances?section=overhead" }}>
+        {overhead ? (
+          <>
+            <div className="grid grid-cols-2 gap-5">
+              <Figure label={`${year} so far`} value={usd0(toCents(overhead.totalOverhead))}
+                note={overhead.pctOfRevenue !== null ? `${overhead.pctOfRevenue.toFixed(1)}% of revenue` : undefined} />
+              <Figure label="Monthly average" value={usd0(toCents(overhead.monthlyAverage))}
+                note={overhead.runRate !== null ? `Last full month ${usd0(toCents(overhead.runRate))}` : undefined} />
+            </div>
+            <ul className="mt-5 space-y-3">
+              {overhead.categories.map((c) => (
+                <li key={c.label}>
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="min-w-0 truncate">{c.label}</span>
+                    <span className="shrink-0 font-semibold tabular-nums">{usd0(toCents(c.total))}</span>
+                  </div>
+                  <div className="mt-1.5"><Meter value={c.total} max={topCat} label={`${c.label}: ${usd0(toCents(c.total))}`} /></div>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : <Empty>The overhead report could not load. Open the full report to retry.</Empty>}
+      </Panel>
     </div>
   );
 }
@@ -461,9 +579,20 @@ export async function JobsView() {
 /* ----------------------------------------------------------------- Close */
 
 export async function CloseView() {
-  const [data, bankYear, locked] = await Promise.all([
+  const [data, bankYear, locked, spend, income, expenses] = await Promise.all([
     getFinanceWorkspace(), getBankYear(), getLockedMonths().catch(() => null),
+    getSpendingNow(), getIncomeLedger(), getExpenseLedger(),
   ]);
+  const monday = weekStart(spend.today);
+  const inWeek = (from: string, to: string) => income.rows.filter((r) => r.date && r.date >= from && r.date <= to);
+  const weekIn = inWeek(monday, spend.today);
+  const weekBills = expenses.rows.filter((r) => r.date && r.date >= monday && r.date <= spend.today);
+  const ready = data.bills.bills.filter((b) => b.approved);
+  const waiting = data.bills.bills.filter((b) => !b.approved);
+  const weekRows = spend.weeks.map((w) => {
+    const collected = total(inWeek(w.from, w.to), (r) => r.cents ?? 0);
+    return { ...w, collected, net: collected - w.total, current: w.from === monday };
+  }).reverse();
   const { unmatched, tieOut, statement } = bankYear;
   const duplicates = data.attention.filter((a) => a.kind === "duplicate");
   const wrongJob = data.attention.filter((a) => a.kind === "wrong_job");
@@ -492,6 +621,87 @@ export async function CloseView() {
             note={locked && locked.length === 0 ? "No month has been locked, so past numbers can still change" : statement.through ? `Bank loaded through ${day(statement.through)}` : undefined} />
         </div>
       </section>
+
+      <Panel title="This week so far" note={`${dayShort(monday)} to ${dayShort(spend.today)}`} action={{ label: "Open Weekly Close", href: "/finances?section=weekly" }}>
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <Figure label="Money in" value={usd(total(weekIn, (r) => r.cents ?? 0))} tone={IN} note={`${weekIn.length} ${weekIn.length === 1 ? "payment" : "payments"} received`} />
+          <Figure label="Money out" value={usd(spend.week.total)} note={<>{usd0(spend.week.bills)} bills, {usd0(spend.week.wages)} crew wages</>} />
+          <Figure label="Crew hours" value={spend.week.hours.toLocaleString("en-US")} note={spend.onClock > 0 ? `${spend.onClock} on the clock now` : "Closed shifts only"} />
+          <Figure label="Approved, ready to pay" value={usd(total(ready, (b) => toCents(b.amount)))} tone={ready.length ? IN : ""}
+            note={<>{ready.length} bills. {waiting.length} more need approval ({usd0(total(waiting, (b) => toCents(b.amount)))})</>} />
+        </div>
+
+        <div className="mt-7 overflow-x-auto">
+          <table className="w-full min-w-[620px] text-sm">
+            <caption className="sr-only">The last six weeks: money in, bills, crew wages and net</caption>
+            <thead>
+              <tr className="border-b text-left text-[13px] text-muted-foreground">
+                <th className="pb-2 pr-4 font-normal">Week of</th>
+                <th className="pb-2 pr-4 text-right font-normal">Money in</th>
+                <th className="pb-2 pr-4 text-right font-normal">Bills</th>
+                <th className="pb-2 pr-4 text-right font-normal">Crew wages</th>
+                <th className="pb-2 pr-4 text-right font-normal">Hours</th>
+                <th className="pb-2 text-right font-normal">In minus out</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y tabular-nums">
+              {weekRows.map((w) => (
+                <tr key={w.from} className={w.current ? "font-semibold" : ""}>
+                  <td className="py-2.5 pr-4">{dayShort(w.from)}{w.current && <span className="ml-2 font-normal text-muted-foreground">this week</span>}</td>
+                  <td className={`py-2.5 pr-4 text-right ${IN}`}>{usd0(w.collected)}</td>
+                  <td className="py-2.5 pr-4 text-right">{usd0(w.bills)}</td>
+                  <td className="py-2.5 pr-4 text-right">{usd0(w.wages)}</td>
+                  <td className="py-2.5 pr-4 text-right text-muted-foreground">{w.hours.toLocaleString("en-US")}</td>
+                  <td className={`py-2.5 text-right ${w.net < 0 ? BAD : ""}`}>{w.net < 0 ? "−" : "+"}{usd0(Math.abs(w.net))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
+          Money in is payments by received date. Bills are by bill date, wages are clock hours before payroll taxes. This is the week&rsquo;s activity, not what cleared the bank.
+        </p>
+      </Panel>
+
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <Panel title="Bills dated this week" note={`${weekBills.length} bills, ${usd0(total(weekBills, (r) => r.cents ?? 0))}`} action={{ label: "Every expense", href: view("out", "all") }}>
+          {weekBills.length ? (
+            <ul className="divide-y">
+              {weekBills.slice(0, 12).map((r) => (
+                <li key={r.id}>
+                  <RowLink href={r.href ?? view("out", "all")}>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">{r.name}</p>
+                      <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{r.date ? dayShort(r.date) : ""}, {r.detail}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <Chip tone={r.tone}>{r.status}</Chip>
+                      <span className="text-sm font-bold tabular-nums">{r.cents === null ? "No amount" : usd(r.cents)}</span>
+                    </div>
+                  </RowLink>
+                </li>
+              ))}
+            </ul>
+          ) : <Empty>No bills dated this week yet.</Empty>}
+          {weekBills.length > 12 && <p className="mt-3 text-[13px] text-muted-foreground">{weekBills.length - 12} more in Every expense, filtered to this week.</p>}
+        </Panel>
+
+        <Panel title="Paid to us this week" note={`${weekIn.length} payments, ${usd0(total(weekIn, (r) => r.cents ?? 0))}`} action={{ label: "Every payment", href: view("in", "all") }}>
+          {weekIn.length ? (
+            <ul className="divide-y">
+              {weekIn.map((r) => (
+                <li key={r.id} className="flex items-center justify-between gap-4 py-3 text-sm">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{r.name}</p>
+                    <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{r.date ? dayShort(r.date) : ""}{r.ref ? `, #${r.ref}` : ""}, {r.tag}</p>
+                  </div>
+                  <span className={`shrink-0 font-bold tabular-nums ${IN}`}>{r.cents === null ? "No amount" : usd(r.cents)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <Empty>No payments recorded yet this week.</Empty>}
+        </Panel>
+      </div>
 
       <div className="grid items-start gap-6 xl:grid-cols-2">
         <Panel title="This week's checks" action={{ label: "Open Weekly Close", href: "/finances?section=weekly" }}>

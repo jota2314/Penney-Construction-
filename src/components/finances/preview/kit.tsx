@@ -99,3 +99,21 @@ export function RowLink({ href, children }: { href: string; children: ReactNode 
     </Link>
   );
 }
+
+/** Second-level switch inside one view. Plain links, so the choice survives a refresh. */
+export function Tabs({ tabs, current, label }: { tabs: { key: string; label: string; href: string; count?: string }[]; current: string; label: string }) {
+  return (
+    <nav aria-label={label} className="flex max-w-full gap-6 overflow-x-auto border-b [scrollbar-width:none]">
+      {tabs.map((t) => {
+        const active = t.key === current;
+        return (
+          <Link key={t.key} href={t.href} scroll={false} aria-current={active ? "page" : undefined}
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 pb-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              active ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+            {t.label}{t.count && <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{t.count}</span>}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}

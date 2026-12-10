@@ -17,10 +17,10 @@ export const metadata: Metadata = { title: "Finances, new design | Penney Constr
  */
 const VIEWS = [
   { key: "home", label: "Home", title: "Where the money stands", sub: "What is coming in, what is going out, and what needs you." },
-  { key: "in", label: "Money in", title: "Money in", sub: "Who owes us and what has been paid." },
-  { key: "out", label: "Money out", title: "Money out", sub: "What we owe, where the money went, and overhead." },
+  { key: "in", label: "Money in", title: "Money in", sub: "Who owes us, and every payment received." },
+  { key: "out", label: "Money out", title: "Money out", sub: "What we are spending now, bills to pay, and every expense." },
   { key: "jobs", label: "Jobs", title: "Jobs", sub: "Contract, cost and profit on every open job." },
-  { key: "close", label: "Close", title: "Close the week", sub: "The checks that keep the numbers right." },
+  { key: "close", label: "Close", title: "Close the week", sub: "This week in and out, and the checks that keep the numbers right." },
 ] as const;
 type ViewKey = (typeof VIEWS)[number]["key"];
 
@@ -36,11 +36,11 @@ async function Safe({ load }: { load: () => Promise<ReactNode> }) {
   }
 }
 
-function render(key: ViewKey) {
+function render(key: ViewKey, tab?: string) {
   switch (key) {
     case "home": return <Safe load={HomeView} />;
-    case "in": return <Safe load={MoneyInView} />;
-    case "out": return <Safe load={MoneyOutView} />;
+    case "in": return <Safe load={() => MoneyInView({ tab })} />;
+    case "out": return <Safe load={() => MoneyOutView({ tab })} />;
     case "jobs": return <Safe load={JobsView} />;
     case "close": return <Safe load={CloseView} />;
   }
@@ -58,7 +58,7 @@ function Skeleton() {
   );
 }
 
-export default async function FinancePreviewPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+export default async function FinancePreviewPage({ searchParams }: { searchParams: Promise<{ view?: string; tab?: string }> }) {
   const user = await requireAuth();
   if (!canViewCeoDashboard(user.email)) redirect("/finances");
   const params = await searchParams;
@@ -98,8 +98,8 @@ export default async function FinancePreviewPage({ searchParams }: { searchParam
               })}
             </nav>
           </div>
-          <Suspense key={current.key} fallback={<Skeleton />}>
-            {render(current.key)}
+          <Suspense key={`${current.key}:${params.tab ?? ""}`} fallback={<Skeleton />}>
+            {render(current.key, params.tab)}
           </Suspense>
         </main>
       </div>
