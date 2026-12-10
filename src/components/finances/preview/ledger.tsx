@@ -255,22 +255,22 @@ export function Ledger({
               const credit = r.cents !== null && r.cents < 0;
               const cells = (
                 <>
-                  <span className="min-w-0">
+                  <span className="col-start-1 row-start-1 min-w-0">
                     <span className="block truncate text-sm font-semibold">{r.name}</span>
                     {r.note && <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{r.note}</span>}
                   </span>
-                  <span className="col-start-1 min-w-0 text-[13px] text-muted-foreground md:col-start-auto">
+                  <span className="col-start-1 min-w-0 text-[13px] text-muted-foreground md:col-start-2 md:row-start-1">
                     <span className="block truncate text-foreground/80">{r.detail || "No job"}</span>
                     {r.ref && <span className="mt-0.5 block truncate tabular-nums">#{r.ref}</span>}
                   </span>
-                  <span className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] md:col-start-auto">
+                  <span className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] md:col-start-3 md:row-start-1">
                     {r.parts.map((p) => (
                       <span key={p.tag} className="flex items-center gap-1.5 whitespace-nowrap">
                         <span aria-hidden className={`h-2 w-2 rounded-full ${color(p.tag)}`} />{p.tag}
                       </span>
                     ))}
                   </span>
-                  <span className="col-start-2 row-start-1 text-right md:col-start-auto">
+                  <span className="col-start-2 row-start-1 text-right md:col-start-4">
                     <span className={`block text-sm font-bold tabular-nums ${moneyIn || credit ? IN : ""}`}>{r.cents === null ? "No amount" : usd(r.cents)}</span>
                     <span className={`mt-0.5 block text-[13px] ${STATUS[r.tone]}`}>
                       {r.openCents !== null && r.openCents > 0 && r.openCents !== r.cents ? `${usd(r.openCents)} open` : r.status}
