@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { getFinanceWorkspace } from "@/lib/finance/workspace-data";
 import { getCollectionPace } from "@/lib/finance/collection-pace";
-import { getOverheadReport } from "@/lib/finance/overhead";
-import { billLedger, getBankYear, getExpenseLedger, getIncomeLedger, getLockedMonths, getSpendingNow, weekStart } from "@/lib/finance/preview-data";
+import { billLedger, getBankYear, getExpenseLedger, getIncomeLedger, getLockedMonths, getOverheadDetail, getSpendingNow, weekStart, type ExplorerLine } from "@/lib/finance/preview-data";
+import { OUTFLOW_GROUPS } from "@/lib/finance/cash-statement";
+import { YearExplorer, type ExplorerBook } from "./year-explorer";
 import { TransactionSearch } from "@/components/finances/transaction-search";
 import { Ledger } from "./ledger";
 import { healthFor, isActionableCollection, isOpenJob, total, underbilledBy, wipFor } from "@/lib/finance/workspace-model";
@@ -397,7 +398,7 @@ export async function MoneyOutView({ tab }: { tab?: string }) {
         { key: "now", label: "Spending now", href: view("out") },
         { key: "bills", label: "Bills to pay", href: view("out", "bills"), count: String(billRows.length) },
         { key: "all", label: "Every expense", href: view("out", "all"), count: expenses.rows.length.toLocaleString("en-US") },
-        { key: "year", label: "Year and overhead", href: view("out", "year") },
+        { key: "year", label: "Explore the year", href: view("out", "year") },
       ]} />
 
       {current === "now" && <SpendingNow spend={await getSpendingNow()} />}
@@ -434,57 +435,32 @@ export async function MoneyOutView({ tab }: { tab?: string }) {
         </Panel>
       )}
 
-      {current === "year" && <YearOut year={year} outflows={statement.outflows} />}
+      {current === "year" && <YearOut year={year} today={bankYear.today} outLines={bankYear.outLines} through={statement.through} />}
     </div>
   );
 }
 
-async function YearOut({ year, outflows }: { year: number; outflows: { key: string; label: string; amount: number }[] }) {
-  const overhead = await getOverheadReport(year).catch(() => null);
-  const topOut = Math.max(1, ...outflows.map((o) => o.amount));
-  const topCat = Math.max(1, ...(overhead?.categories ?? []).map((c) => c.total));
+async function YearOut({ year, today, outLines, through }: { year: number; today: string; outLines: ExplorerLine[]; through: string | null }) {
+  const overhead = await getOverheadDetail().catch(() => null);
+  const labels = new Map<string, string>(OUTFLOW_GROUPS.map((g) => [g.key, g.label]));
+  const books: ExplorerBook[] = [{
+    key: "bank", label: "Paid from the bank",
+    about: "Every payment that left Eastern checking this year. Card purchases count once, when the card is paid off.",
+    lines: outLines.map((l) => ({ ...l, group: labels.get(l.group) ?? l.group })),
+    through: through ? through.slice(0, 7) : null,
+    footnote: through ? `Bank statements are loaded through ${day(through)}. Checks show no payee because the statement does not carry one.` : "No bank statements are loaded for this year.",
+  }];
+  if (overhead) books.push({
+    key: "overhead", label: "Overhead",
+    about: "What it costs to run the company, kept apart from job cost. Bills on the overhead job plus the office share of payroll. Equipment purchases are left out.",
+    lines: overhead.lines, through: overhead.payrollThrough ? overhead.payrollThrough.slice(0, 7) : null, revenue: overhead.revenue,
+    footnote: `${overhead.payrollThrough ? `Office payroll is loaded through ${monthName(overhead.payrollThrough)}; lighter bars after that are missing it. ` : "No office payroll split is loaded yet. "}${overhead.capex ? `${usd0(overhead.capex)} of equipment purchases is not counted here.` : ""}`,
+  });
   return (
-    <div className="grid items-start gap-6 xl:grid-cols-2">
-      <Panel title={`Where ${year} money went`} note="Paid from Eastern checking" action={{ label: "Full cash flow", href: "/finances?section=cash" }}>
-        {outflows.length ? (
-          <ul className="space-y-3">
-            {outflows.map((o) => (
-              <li key={o.key}>
-                <div className="flex items-baseline justify-between gap-3 text-sm">
-                  <span className="min-w-0 truncate">{o.label}</span>
-                  <span className="shrink-0 font-semibold tabular-nums">{usd0(o.amount)}</span>
-                </div>
-                <div className="mt-1.5"><Meter value={o.amount} max={topOut} label={`${o.label}: ${usd0(o.amount)}`} /></div>
-              </li>
-            ))}
-          </ul>
-        ) : <Empty>No bank withdrawals loaded this year.</Empty>}
-      </Panel>
-
-      <Panel title="Overhead" note="Running the company, kept apart from job cost" action={{ label: "Full report", href: "/finances?section=overhead" }}>
-        {overhead ? (
-          <>
-            <div className="grid grid-cols-2 gap-5">
-              <Figure label={`${year} so far`} value={usd0(toCents(overhead.totalOverhead))}
-                note={overhead.pctOfRevenue !== null ? `${overhead.pctOfRevenue.toFixed(1)}% of revenue` : undefined} />
-              <Figure label="Monthly average" value={usd0(toCents(overhead.monthlyAverage))}
-                note={overhead.runRate !== null ? `Last full month ${usd0(toCents(overhead.runRate))}` : undefined} />
-            </div>
-            <ul className="mt-5 space-y-3">
-              {overhead.categories.map((c) => (
-                <li key={c.label}>
-                  <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="min-w-0 truncate">{c.label}</span>
-                    <span className="shrink-0 font-semibold tabular-nums">{usd0(toCents(c.total))}</span>
-                  </div>
-                  <div className="mt-1.5"><Meter value={c.total} max={topCat} label={`${c.label}: ${usd0(toCents(c.total))}`} /></div>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : <Empty>The overhead report could not load. Open the full report to retry.</Empty>}
-      </Panel>
-    </div>
+    <>
+      <YearExplorer books={books} year={year} today={today} />
+      {!overhead && <Empty>The overhead numbers could not load. Refresh to try again.</Empty>}
+    </>
   );
 }
 

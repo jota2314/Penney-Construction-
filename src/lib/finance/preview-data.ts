@@ -2,7 +2,9 @@ import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { financialRows, loadLaborLedger } from "@/lib/crew/load-labor-ledger";
-import { buildCashStatement, toCents } from "./cash-statement";
+import { buildCashStatement, isReturnedDeposit, outflowGroup, toCents } from "./cash-statement";
+import { classifyOverheadBill } from "./overhead-allocation";
+import { getOverheadReport } from "./overhead";
 import { buildExpenseView, type ExpenseRecord } from "./expense-model";
 import { classifyPayment } from "./payment-classification";
 import { TRACK_LINES, trackLine, trackMonth, type TrackBill } from "./month-tracker";
@@ -35,7 +37,7 @@ export const getBankYear = cache(async () => {
 
   const [bank, receipts] = await Promise.all([
     financialRows((from, to) => db.from("bank_transactions")
-      .select("id, source, txn_date, amount, direction, description, category_key, match_status")
+      .select("id, source, txn_date, amount, direction, description, category_key, match_status, vendor_name, check_number")
       .gte("txn_date", start).lte("txn_date", today)
       .order("id").range(from, to)),
     financialRows((from, to) => db.from("payments_received")
@@ -71,7 +73,23 @@ export const getBankYear = cache(async () => {
     // a negative receipt in the app, so it has to come off the bank side too.
     .map((m) => ({ key: m.key, bank: m.cashIn, app: m.recordedReceipts, diff: m.recordedReceipts - m.cashIn }));
 
-  return { today, statement, unmatched, tieOut };
+  // Every checking debit that counts as cash out, one row each, for the year explorer.
+  const seen = new Set<string>();
+  const outLines: ExplorerLine[] = [];
+  for (const r of bank) {
+    if (!String(r.source).startsWith("eastern") || r.direction !== "debit" || seen.has(r.id)) continue;
+    seen.add(r.id);
+    const row = { ...r, source: String(r.source) };
+    if (isReturnedDeposit(row)) continue;
+    const check = r.check_number ? String(r.check_number) : null;
+    outLines.push({
+      id: r.id, date: r.txn_date, group: outflowGroup(row), cents: Math.abs(toCents(r.amount) ?? 0),
+      payee: (r.vendor_name || (check ? "Check, payee not on the statement" : r.description) || "Bank payment").trim(),
+      ref: check ? `Check ${check}` : null, detail: r.vendor_name || check ? r.description ?? null : null, href: null,
+    });
+  }
+
+  return { today, statement, unmatched, tieOut, outLines };
 });
 
 /** Months that have been locked in accounting_periods. Empty when none are. */
@@ -97,6 +115,8 @@ export type LedgerRow = {
   cents: number | null;
   openCents: number | null;
   tag: string;
+  /** The amount split by tag, so a breakdown adds up to the penny. */
+  parts: { tag: string; cents: number }[];
   status: string;
   tone: LedgerTone;
   note: string | null;
@@ -167,6 +187,7 @@ export const getExpenseLedger = cache(async () => {
       detail: g.projects.join(", "),
       ref: g.reference, cents: g.amountCents, openCents: credit ? 0 : g.openCents,
       tag, status, tone,
+      parts: g.categories.map((c) => ({ tag: c.label, cents: g.allocations.filter((a) => a.category.key === c.key).reduce((sum, a) => sum + (a.amountCents ?? 0), 0) })),
       note: g.reasons.length ? g.reasons.join("; ") : descriptions[0] ?? lines[0] ?? null,
       href: `/spent/${g.id}`,
       text: haystack(
@@ -196,7 +217,7 @@ export const getIncomeLedger = cache(async () => {
     return {
       id: r.id, date: r.received_date, name: project?.name || r.payer_name || "No job",
       detail: [project?.project_number, r.payer_name && r.payer_name !== project?.name ? r.payer_name : null].filter(Boolean).join(", "),
-      ref: r.reference_number, cents, openCents: null, tag,
+      ref: r.reference_number, cents, openCents: null, tag, parts: [{ tag, cents: cents ?? 0 }],
       status: linked ? "Tied to an invoice" : "No invoice linked", tone: linked ? "good" : "neutral",
       note: [method, r.description].filter(Boolean).join(", ") || null,
       href: r.project_id ? `/projects/${r.project_id}?tab=finances` : null,
@@ -214,7 +235,7 @@ export function billLedger(bills: OpenBill[], review: OpenBill[]): LedgerRow[] {
     const status = inReview ? "In review" : late ? "Past due" : b.approved ? "Approved to pay" : "Needs approval";
     return {
       id: b.id, date: b.dueDate, name: b.vendor, detail: b.projects.join(", "), ref: b.reference,
-      cents, openCents: cents, tag: b.approved ? "Approved" : "Not approved",
+      cents, openCents: cents, tag: b.approved ? "Approved" : "Not approved", parts: [{ tag: b.approved ? "Approved" : "Not approved", cents }],
       status, tone: inReview ? "warn" : late ? "bad" : b.approved ? "good" : "warn",
       note: inReview ? b.reasons.join("; ") : late ? `${b.overdueDays} days past the due date` : null,
       href: `/spent/${b.id}`,
@@ -287,5 +308,63 @@ export const getSpendingNow = cache(async () => {
     lastMonthToDate: span(`${lastMonthKey}-01`, sameDayLastMonth),
     lines: TRACK_LINES.map((l) => ({ key: l.key, label: l.label, cents: month.lines[l.key], last: lastMonth.lines[l.key] })).filter((l) => l.cents || l.last),
     days, weeks,
+  };
+});
+
+/* ------------------------------------------------------------------------
+ * Year explorer: one row per bank payment and per overhead bill.
+ * ---------------------------------------------------------------------- */
+
+export type ExplorerLine = {
+  id: string; date: string; group: string; cents: number;
+  payee: string; ref: string | null; detail: string | null; href: string | null;
+};
+
+/**
+ * Overhead as rows. Same rules as getOverheadReport(): bills on an overhead
+ * job, minus capital purchases, ADP rows and internal labor, plus the office
+ * share of ADP payroll and its fees from the monthly split.
+ */
+export const getOverheadDetail = cache(async () => {
+  const db = await createClient();
+  const today = todayET();
+  const year = Number(today.slice(0, 4));
+  const from = `${year}-01-01`, to = `${year + 1}-01-01`;
+  const [report, projects, splits] = await Promise.all([
+    getOverheadReport(year),
+    financialRows((f, t) => db.from("projects").select("id").eq("is_overhead", true).order("id").range(f, t)),
+    financialRows((f, t) => db.from("payroll_month_splits").select("month, office_burdened, fees")
+      .gte("month", from).lt("month", to).order("month").range(f, t)),
+  ]);
+  const ids = projects.map((p) => p.id);
+  const bills = ids.length ? await financialRows((f, t) => db.from("invoices")
+    .select("id, invoice_date, amount, vendor_name, description, invoice_number, is_capex, payment_method, estimate_line_items(description)")
+    .is("duplicate_of_id", null).in("project_id", ids).gte("invoice_date", from).lt("invoice_date", to)
+    .order("id").range(f, t)) : [];
+  const lines: ExplorerLine[] = [];
+  let capex = 0;
+  for (const r of bills) {
+    if (!r.invoice_date) continue;
+    const kind = classifyOverheadBill(r);
+    const cents = toCents(r.amount) ?? 0;
+    if (kind === "capex") { capex += cents; continue; }
+    if (kind === "excluded" || kind === "duplicate") continue;
+    lines.push({
+      id: r.id, date: r.invoice_date, cents,
+      group: one<{ description: string | null }>(r.estimate_line_items)?.description ?? "Uncategorized",
+      payee: r.vendor_name || "Unknown vendor", ref: r.invoice_number ? `#${r.invoice_number}` : null,
+      detail: r.description ?? null, href: `/spent/${r.id}`,
+    });
+  }
+  for (const s of splits) {
+    const month = String(s.month).slice(0, 7);
+    const office = toCents(s.office_burdened) ?? 0, fees = toCents(s.fees) ?? 0;
+    if (office) lines.push({ id: `office:${month}`, date: `${month}-01`, cents: office, group: "Office payroll (ADP)", payee: "ADP, office share of payroll", ref: null, detail: "From the monthly office and field payroll split", href: null });
+    if (fees) lines.push({ id: `fees:${month}`, date: `${month}-01`, cents: fees, group: "Payroll fees", payee: "ADP fees", ref: null, detail: "From the monthly payroll split", href: null });
+  }
+  return {
+    today, lines, capex,
+    payrollThrough: report.payrollThrough,
+    revenue: report.months.map((m) => ({ key: m.month.slice(0, 7), cents: toCents(m.revenue) ?? 0 })),
   };
 });
