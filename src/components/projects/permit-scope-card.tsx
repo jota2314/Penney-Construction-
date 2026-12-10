@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Building2, Check, Copy, Download, Sparkles } from "lucide-react";
+import { getProjectPermits, markPermitNotRequired, type ProjectPermit } from "@/lib/actions/permits";
 
 interface PermitScopeFields {
   summary: string;
@@ -20,6 +21,112 @@ const TRADE_ROWS: { key: keyof PermitScopeFields; label: string }[] = [
   { key: "mechanical", label: "Mechanical (HVAC/Gas)" },
   { key: "site_demo", label: "Site / Demolition" },
 ];
+
+const STATUS_LABEL: Record<string, string> = {
+  to_file: "To file",
+  submitted: "Submitted",
+  in_review: "In review",
+  payment_due: "Fee due",
+  issued: "Issued",
+  inspections: "Inspections",
+  not_required: "No permit",
+};
+const EVENT_LABEL: Record<string, string> = {
+  submitted: "Application submitted",
+  message: "Message from the town",
+  attachment: "Attachment added",
+  payment_due: "Fee due",
+  paid: "Fee paid",
+  issued: "Issued",
+  schedule_inspection: "Inspection to book",
+  inspection_scheduled: "Inspection scheduled",
+  inspection_done: "Inspection completed",
+};
+const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const day = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" }) : "";
+
+// Live permit status for the job. Rows are opened when the contract locks and
+// kept current from the town portal notices, so nobody types any of this.
+function PermitStatus({ projectId }: { projectId: string }) {
+  const [permits, setPermits] = useState<ProjectPermit[] | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    getProjectPermits(projectId)
+      .then((rows) => { if (alive) setPermits(rows); })
+      .catch(() => { if (alive) setPermits([]); });
+    return () => { alive = false; };
+  }, [projectId]);
+
+  const noPermit = async (permitId: string) => {
+    setBusyId(permitId);
+    const res = await markPermitNotRequired(permitId, projectId);
+    if (!res.error) setPermits(await getProjectPermits(projectId));
+    setBusyId(null);
+  };
+
+  if (!permits || permits.length === 0) return null;
+
+  return (
+    <div className="space-y-2 border-b p-3">
+      {permits.map((p) => (
+        <div key={p.id} className="rounded-lg border">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                p.needs_action
+                  ? "bg-amber-500/15 text-amber-600"
+                  : p.status === "issued" || p.status === "inspections"
+                    ? "bg-green-500/15 text-green-600"
+                    : "bg-muted text-muted-foreground"
+              }`}
+            >
+              {STATUS_LABEL[p.status] ?? p.status}
+            </span>
+            <span className="text-sm font-medium">
+              {[p.municipality, p.record_number].filter(Boolean).join(" · ") || "Building permit"}
+            </span>
+            <span className="ml-auto text-xs text-muted-foreground">
+              {p.issued_at ? `Issued ${day(p.issued_at)}` : p.submitted_at ? `Submitted ${day(p.submitted_at)}` : ""}
+            </span>
+          </div>
+          {p.needs_action && p.action_note && (
+            <p className="border-t bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">{p.action_note}</p>
+          )}
+          {p.status === "to_file" && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-2 text-xs text-muted-foreground">
+              {p.estimated_cost != null && <span>Cost of construction {usd(p.estimated_cost)}</span>}
+              <span>{p.fee_estimate != null ? `Fee about ${usd(p.fee_estimate)} · ${p.fee_basis}` : "Fee not on file for this town"}</span>
+              <button
+                type="button"
+                onClick={() => noPermit(p.id)}
+                disabled={busyId === p.id}
+                className="ml-auto rounded-md border px-2 py-1 font-medium hover:bg-muted/50 disabled:opacity-60"
+              >
+                No permit on this job
+              </button>
+            </div>
+          )}
+          {p.events.length > 0 && (
+            <ul className="divide-y border-t text-xs">
+              {p.events.slice(0, 6).map((e, i) => (
+                <li key={i} className="flex gap-2 px-3 py-1.5">
+                  <span className="w-14 shrink-0 text-muted-foreground">{day(e.occurred_at)}</span>
+                  <span className="min-w-0">
+                    <span className="font-medium">{EVENT_LABEL[e.event] ?? e.event}</span>
+                    {e.detail ? <span className="text-muted-foreground"> · {e.detail}</span> : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 // A dead-simple "give me the permit description for this job" tool. Jorge (or
 // Nicole pulling the permit) clicks Generate, the AI reads the job's scope and
@@ -118,6 +225,8 @@ export function PermitScopeCard({ projectId }: { projectId: string }) {
           </p>
         </div>
       </div>
+
+      <PermitStatus projectId={projectId} />
 
       <div className="space-y-3 p-3">
         {/* Optional town — different offices ask for different emphasis */}

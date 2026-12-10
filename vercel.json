@@ -21,6 +21,10 @@
       "schedule": "7,22,37,52 * * * *"
     },
     {
+      "path": "/api/cron/permit-sync",
+      "schedule": "4,19,34,49 * * * *"
+    },
+    {
       "path": "/api/gmail/watch",
       "schedule": "0 6 * * *"
     },

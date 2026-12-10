@@ -3,6 +3,7 @@
 // route handlers (including the service-role public signing route).
 
 import { draftJobPaymentSchedule } from "@/lib/contracts/job-payment-schedule";
+import { startPermitForProject } from "@/lib/permits/start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -363,6 +364,14 @@ export async function lockContractAndPremakeInvoices(
   // recovery lock (paper-sign, countersign backfill) must not repoint it.
   if (estimateId) {
     await stampContractEstimate(supabase, projectId, estimateId, { onlyIfUnset: true });
+  }
+
+  // Open the job's permit and put the filing on the office list. Best effort:
+  // the contract is already locked, and a permit row can be added by hand.
+  try {
+    await startPermitForProject(supabase, projectId);
+  } catch (e) {
+    console.error("[contract-lock] permit start failed:", e instanceof Error ? e.message : String(e));
   }
 
   return {
