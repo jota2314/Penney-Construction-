@@ -48,6 +48,8 @@ interface ProjectData {
   estimated_value: number | null;
   contract_value: number | null;
   latest_estimate_total?: number | null;
+  /** Today's price of the job: contract or current proposal, plus approved change orders. */
+  card_value?: number | null;
   latest_estimate_id?: string | null;
   project_manager_name?: string | null;
   assigned_pm?: string | null;
@@ -242,7 +244,7 @@ export function ProjectsView({ projects, viewerId }: ProjectsViewProps) {
   }
 
   const projectValue = (p: ProjectData): number =>
-    Number(p.contract_value) || Number(p.latest_estimate_total) || Number(p.estimated_value) || 0;
+    Number(p.card_value) || Number(p.contract_value) || Number(p.latest_estimate_total) || Number(p.estimated_value) || 0;
 
   const scopedProjects = useMemo(() => scope === "mine"
     ? projects.filter((p) => p.assigned_pm === viewerId)
@@ -458,8 +460,8 @@ const ProjectCard = memo(function ProjectCard({
     ? `${project.customer.first_name} ${project.customer.last_name}`
     : null;
   const location = [project.city, project.state].filter(Boolean).join(", ");
-  // Prefer the real number: signed contract > latest estimate total > initial guess
-  const value = project.contract_value || project.latest_estimate_total || project.estimated_value;
+  // Today's price: contract or current proposal, plus approved change orders.
+  const value = project.card_value || project.contract_value || project.latest_estimate_total || project.estimated_value;
   const isHot = (project.heatScore || 0) >= 3;
 
   return (
@@ -613,7 +615,7 @@ function ProjectTable({
           {projects.map((p) => {
             const client = p.customer ? `${p.customer.first_name} ${p.customer.last_name}` : "—";
             const location = [p.city, p.state].filter(Boolean).join(", ");
-            const value = p.contract_value || p.latest_estimate_total || p.estimated_value;
+            const value = p.card_value || p.contract_value || p.latest_estimate_total || p.estimated_value;
             const isHot = (p.heatScore || 0) >= 3;
 
             return (

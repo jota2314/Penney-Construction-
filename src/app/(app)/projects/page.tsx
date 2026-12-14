@@ -10,6 +10,7 @@ import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { ProjectsView } from "@/components/projects/projects-view";
 import { fetchTimeEntriesCompat } from "@/lib/crew/time-entries-compat";
 import { getTeamMembers } from "@/lib/actions/projects";
+import { pickCardEstimate, projectCardValue, type CardEstimate } from "@/lib/projects/card-value";
 
 export const metadata: Metadata = { title: "Projects | Penney Construction" };
 
@@ -26,7 +27,7 @@ async function ProjectsContent() {
   const weekAgo = new Date(now);
   weekAgo.setDate(weekAgo.getDate() - 7);
 
-  const [teamMembers, { data: projects }, { data: cardStats }, { data: recentTime }, allPhases, allEstimates] = await Promise.all([
+  const [teamMembers, { data: projects }, { data: cardStats }, { data: recentTime }, allPhases, allEstimates, approvedChangeOrders] = await Promise.all([
     getTeamMembers(),
     // Only the columns the cards/table actually render. `select("*")` was
     // shipping ~20 unused columns per project into the client payload —
@@ -34,7 +35,7 @@ async function ProjectsContent() {
     supabase
       .from("projects")
       .select(
-        "id, project_number, name, status, project_type, phase, address, city, state, description, estimated_value, contract_value, assigned_pm, progress, walkthrough_scheduled_at, updated_at, created_at, customer:customers(first_name, last_name, email, phone)"
+        "id, project_number, name, status, project_type, phase, address, city, state, description, estimated_value, contract_value, contract_estimate_id, contract_locked_at, contract_locked_amount, assigned_pm, progress, walkthrough_scheduled_at, updated_at, created_at, customer:customers(first_name, last_name, email, phone)"
       )
       // Internal cost centers stay available to crew clock-in and cost capture,
       // but must not appear in the customer project list or its value totals.
@@ -72,10 +73,19 @@ async function ProjectsContent() {
     fetchAllRows((from, to) =>
       supabase
         .from("estimates")
-        .select("id, project_id, total_price, created_at, status")
+        .select("id, project_id, total_price, created_at, status, version, is_option")
         .not("project_id", "is", null)
         .in("status", CARD_ESTIMATE_STATUSES)
         .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, to)
+    ),
+    // Approved change orders move the price of the job, so they move the card.
+    fetchAllRows((from, to) =>
+      supabase
+        .from("change_orders")
+        .select("id, project_id, price_impact")
+        .eq("status", "approved")
         .order("id")
         .range(from, to)
     ),
@@ -145,16 +155,26 @@ async function ProjectsContent() {
     }
   }
 
-  // Latest estimate per project (estimates are ordered desc by created_at,
-  // so the first row we see per project_id is the newest — the status
-  // filter already ran server-side). Keep the id so the table can
-  // deep-link straight to the proposal.
-  const latestEstimateMap: Record<string, { id: string; total: number }> = {};
+  // The proposal that prices each project: the stamped contract estimate,
+  // else the newest base estimate. Add-on options never price the card (see
+  // pickCardEstimate). Keep the id so the table can deep-link to the proposal.
+  const estimatesByProject = new Map<string, CardEstimate[]>();
   for (const e of allEstimates) {
     if (!e.project_id) continue;
-    if (latestEstimateMap[e.project_id] === undefined) {
-      latestEstimateMap[e.project_id] = { id: e.id, total: Number(e.total_price) || 0 };
-    }
+    const rows = estimatesByProject.get(e.project_id) ?? [];
+    rows.push(e);
+    estimatesByProject.set(e.project_id, rows);
+  }
+  const latestEstimateMap: Record<string, { id: string; total: number }> = {};
+  for (const p of projects ?? []) {
+    const picked = pickCardEstimate(estimatesByProject.get(p.id) ?? [], p.contract_estimate_id);
+    if (picked) latestEstimateMap[p.id] = { id: picked.id, total: Number(picked.total_price) || 0 };
+  }
+
+  const changeOrderMap: Record<string, number> = {};
+  for (const co of approvedChangeOrders) {
+    if (!co.project_id) continue;
+    changeOrderMap[co.project_id] = (changeOrderMap[co.project_id] || 0) + (Number(co.price_impact) || 0);
   }
 
   // Preserve server-side visibility; My Projects is a separate default view.
@@ -184,6 +204,15 @@ async function ProjectsContent() {
     progress: progressMap[p.id] ?? null,
     current_phase_name: activePhaseMap[p.id]?.name ?? upcomingPhaseMap[p.id]?.name ?? null,
     latest_estimate_total: latestEstimateMap[p.id]?.total ?? null,
+    // Today's price of the job: contract (or current proposal) + approved change orders.
+    card_value: projectCardValue({
+      contractLockedAt: p.contract_locked_at,
+      contractLockedAmount: p.contract_locked_amount,
+      contractValue: p.contract_value,
+      estimateTotal: latestEstimateMap[p.id]?.total,
+      estimatedValue: p.estimated_value,
+      approvedChangeOrders: changeOrderMap[p.id],
+    }),
     latest_estimate_id: latestEstimateMap[p.id]?.id ?? null,
     walkthrough_count: walkthroughMap[p.id]?.count ?? 0,
     walkthrough_latest: walkthroughMap[p.id]?.latest ?? null,
