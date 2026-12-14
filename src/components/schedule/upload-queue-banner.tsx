@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2, CloudUpload } from "lucide-react";
-import { subscribeUploadQueue, retryPhotoUploads, type QueueState } from "@/lib/upload/daily-log-upload-queue";
+import { subscribeUploadQueue, retryPhotoUploads, dismissLostPhotos, type QueueState } from "@/lib/upload/daily-log-upload-queue";
 import { useRouter } from "next/navigation";
 
 /**
@@ -26,7 +26,23 @@ export function UploadQueueBanner() {
 
   const uploading = state.pending + state.inFlight > 0;
   // Once drained, keep failures on screen (the queue clears them after a delay).
-  if (!uploading && state.failed === 0 && !state.recoveryError) return null;
+  const lost = state.lost ?? 0;
+  if (!uploading && state.failed === 0 && !state.recoveryError) {
+    if (lost === 0) return null;
+    // Saved copies the phone could no longer read. They were dropped so the
+    // banner can't sit on "uploading" forever; the originals are in the gallery.
+    return (
+      <div
+        className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 flex w-[min(92vw,24rem)] items-center gap-2 rounded-2xl bg-zinc-900/95 backdrop-blur-md border border-red-500/50 px-4 py-2 shadow-xl shadow-black/40"
+      >
+        <CloudUpload className="h-4 w-4 shrink-0 text-red-400" />
+        <span className="text-xs font-medium text-red-300">
+          {lost} photo{lost > 1 ? "s" : ""} from an earlier post could not be read on this phone. Open that post and add {lost > 1 ? "them" : "it"} again from your gallery.
+        </span>
+        <button type="button" onClick={() => dismissLostPhotos()} className="shrink-0 text-xs font-semibold text-amber-300">OK</button>
+      </div>
+    );
+  }
 
   const done = state.completed;
   const total = state.total;

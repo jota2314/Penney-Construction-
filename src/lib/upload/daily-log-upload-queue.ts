@@ -50,6 +50,56 @@ import { savePhotos, loadPhotos, removePhoto, type SavedPhoto } from "./persiste
 const MAX_CONCURRENT = 3;
 const MAX_CONCURRENT_SHRINK = 2;
 const UPLOAD_TIMEOUT_MS = 45000;
+const SHRINK_TIMEOUT_MS = 20000;
+const READ_CHECK_TIMEOUT_MS = 10000;
+
+/** The phone's saved copy of a photo can no longer be read, so it can never upload. */
+class UnreadablePhotoError extends Error {
+  constructor() {
+    super("Saved photo can no longer be read on this device");
+    this.name = "UnreadablePhotoError";
+  }
+}
+
+/** Reject if a step never settles, so one bad photo can't hold an upload slot forever. */
+function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
+/**
+ * Can this photo's bytes still be read? A copy restored from the phone can
+ * go dead (Android Chrome loses the file behind it). Uploading it fails
+ * before any request is sent, every time, so it has to be caught here.
+ */
+async function isReadable(file: Blob): Promise<boolean> {
+  if (file.size === 0) return false;
+  try {
+    await withTimeout(file.slice(0, 1).arrayBuffer(), READ_CHECK_TIMEOUT_MS, "Reading photo");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Copy a picked photo's bytes into memory. A file picked from the gallery is
+ * only a pointer to the phone's copy; storing the pointer is what leaves a
+ * saved photo unreadable later. If the copy fails the original is kept and
+ * the existing fallbacks apply.
+ */
+async function detach(file: Blob): Promise<Blob> {
+  try {
+    return new Blob([await withTimeout(file.arrayBuffer(), READ_CHECK_TIMEOUT_MS, "Reading photo")], { type: file.type });
+  } catch {
+    return file;
+  }
+}
 
 /** Which app a queued photo belongs to. "crew" is the team app (and the default). */
 export type UploadScope = "crew" | "sub";
@@ -96,6 +146,8 @@ interface Queue {
   memoryOnlyIds: Set<string>;
   restore?: Promise<void>;
   recoveryError?: string;
+  /** Saved photos dropped because the phone could no longer read them. */
+  lost?: number;
   /** Sub queue only. The crew counters stay on the globals below. */
   counts?: Counters;
 }
@@ -109,6 +161,8 @@ export interface QueueState {
   /** Unfinished photos that only live in memory — closing the app loses them. */
   memoryOnly: number;
   recoveryError?: string;
+  /** Saved photos that could not be read back and were dropped. The user has to add them again. */
+  lost?: number;
 }
 
 type CounterKey = keyof Counters;
@@ -179,6 +233,7 @@ function notify(scope: UploadScope = "crew") {
     failed: getCount(scope, "failed"),
     memoryOnly: q.memoryOnlyIds.size,
     recoveryError: q.recoveryError,
+    lost: q.lost ?? 0,
   };
   q.listeners.forEach((fn) => fn(state));
 }
@@ -186,7 +241,7 @@ function notify(scope: UploadScope = "crew") {
 /** Shrink to upload size. Undecodable images (e.g. some HEIC) stay original. */
 async function shrink(file: Blob): Promise<{ file: Blob; shrunk: boolean }> {
   try {
-    return { file: await compressImage(file), shrunk: true };
+    return { file: await withTimeout(compressImage(file), SHRINK_TIMEOUT_MS, "Shrinking photo"), shrunk: true };
   } catch {
     return { file, shrunk: false };
   }
@@ -229,7 +284,7 @@ export async function shrinkPhotos(
  * identical. Best effort: never blocks or fails the upload.
  */
 async function reportStorageFailure(
-  stage: "save" | "restore",
+  stage: "save" | "restore" | "upload" | "unreadable",
   error: unknown,
   logId?: string,
   items: QueueItem[] = [],
@@ -272,6 +327,7 @@ async function reportStorageFailure(
  * stores the file and appends its path to the log atomically.
  */
 async function processOne(item: QueueItem, scope: UploadScope): Promise<void> {
+  if (!(await isReadable(item.file))) throw new UnreadablePhotoError();
   // Photos queued before shrinking moved ahead of storage still need it.
   const body = item.shrunk ? item.file : (await shrink(item.file)).file;
 
@@ -321,6 +377,19 @@ function pump(scope: UploadScope = "crew") {
       })
       .catch((err) => {
         console.error("[upload-queue] photo failed:", err);
+        if (err instanceof UnreadablePhotoError && scope === "crew" && item.attempts >= 1) {
+          // Unreadable twice in a row: more retries can't help, and keeping
+          // it would leave the banner stuck forever. Drop the dead copy, tell
+          // the user to add it again, and record which log is missing photos.
+          // (The sub portal has no notice for this yet, so it keeps retrying.)
+          if (!item.memoryOnly) void removePhoto(item.id).catch(() => {});
+          q.memoryOnlyIds.delete(item.id);
+          q.knownIds.delete(item.id);
+          q.lost = (q.lost ?? 0) + 1;
+          addCount(scope, "total", -1);
+          reportOnce("unreadable", err, item, scope);
+          return;
+        }
         // Retry up to 2 times for transient network errors.
         if (item.attempts < 2) {
           q.pending.push({ ...item, attempts: item.attempts + 1 });
@@ -328,6 +397,7 @@ function pump(scope: UploadScope = "crew") {
           // Surrender — surface it as failed instead of pretending it made it.
           addCount(scope, "failed", 1);
           q.failedItems.push(item);
+          reportOnce("upload", err, item, scope);
         }
       })
       .finally(() => {
@@ -350,6 +420,23 @@ function pump(scope: UploadScope = "crew") {
       }
     }, failed > 0 ? 8000 : 1500);
   }
+}
+
+// One report per log and reason per app session: a dead batch of 18 photos
+// should not send 18 identical reports, on every retry.
+const reported = new Set<string>();
+function reportOnce(stage: "upload" | "unreadable", error: unknown, item: QueueItem, scope: UploadScope) {
+  const key = `${scope}:${stage}:${item.logId}`;
+  if (reported.has(key)) return;
+  reported.add(key);
+  void reportStorageFailure(stage, error, item.logId, [item], item.memoryOnly ? "memory" : undefined, scope);
+}
+
+/** Clear the "photos could not be read" notice once the user has seen it. */
+export function dismissLostPhotos(scope: UploadScope = "crew"): void {
+  const s = asScope(scope);
+  getQueue(s).lost = 0;
+  notify(s);
 }
 
 /** Load this scope's unfinished photos from the phone, once per app session. */
@@ -402,7 +489,10 @@ export async function enqueueDailyLogPhotos(
   // Commit to device storage before dismissing the composer, so closing the
   // app can't lose them. Originals first: shrinking costs ~1s a photo, so
   // phones with room skip it here and shrink during upload.
-  let items: QueueItem[] = files.map(file => ({ id: crypto.randomUUID(), logId, file, attempts: 0 }));
+  // Bytes are copied out of the gallery first, one at a time, so what gets
+  // stored is the photo itself and not a pointer that can go dead.
+  let items: QueueItem[] = [];
+  for (const file of files) items.push({ id: crypto.randomUUID(), logId, file: await detach(file), attempts: 0 });
   try {
     await savePhotos(items);
   } catch (error) {
