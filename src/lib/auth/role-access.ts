@@ -316,6 +316,23 @@ export function canSeeBoardMoney(role: UserRole | string | null | undefined): bo
 }
 
 /**
+ * Who may RUN a single job's financial review and prepare its closeout:
+ * the money viewers plus project managers (Milton audits his jobs, 12/17).
+ * Deliberately one job at a time: PMs still don't get /finances or the
+ * company-wide books, and approving a forecast or final audit stays
+ * owner + precon in /api/finance-audit. The DB gate job_review_require_actor
+ * carries the same list.
+ */
+export const JOB_AUDIT_ROLES: readonly string[] = [
+  ...MONEY_VIEWER_ROLES,
+  "project_manager",
+];
+
+export function canRunJobAudit(role: UserRole | string | null | undefined): boolean {
+  return !!role && JOB_AUDIT_ROLES.includes(role);
+}
+
+/**
  * Owners (Ryan, Shannon, Nicole) and precon (Jorge). PMs, office admins, and
  * field are out. Used for contract countersignature — the proposal review
  * queue this originally gated was removed 7/30 when Jorge started sending

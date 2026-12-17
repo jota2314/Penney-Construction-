@@ -3,7 +3,7 @@ import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuth } from "@/lib/auth/require-auth";
-import { canSeeBoardMoney } from "@/lib/auth/role-access";
+import { canRunJobAudit, canSeeBoardMoney } from "@/lib/auth/role-access";
 import { financialRows, loadLaborLedger } from "@/lib/crew/load-labor-ledger";
 import { pickCurrentEstimate } from "@/lib/estimates/current";
 import { lineCost } from "@/lib/estimates/line-item-financials";
@@ -25,7 +25,10 @@ import {
 
 export const getFinanceWorkspace = cache(async (finalProjectId?: string) => {
   const user = await requireAuth();
-  if (!canSeeBoardMoney(user.profile?.role))
+  // PMs only through a single-job audit call (the audit route returns that
+  // job alone); the company-wide workspace stays with the money viewers.
+  const role = user.profile?.role;
+  if (!canSeeBoardMoney(role) && !(finalProjectId && canRunJobAudit(role)))
     throw new Error("Office financial access required.");
   const db = await createClient();
   const today = new Intl.DateTimeFormat("en-CA", {

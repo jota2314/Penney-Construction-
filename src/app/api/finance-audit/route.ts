@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getUser } from "@/lib/auth/get-user";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { canSeeBoardMoney } from "@/lib/auth/role-access";
+import { canRunJobAudit } from "@/lib/auth/role-access";
 import { loadSnapshot, reviewJob } from "@/lib/job-review/service";
 import { financialRows } from "@/lib/crew/load-labor-ledger";
 import {
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       );
     const user = await getUser();
-    if (!user || user.isImpersonating || !canSeeBoardMoney(user.profile?.role))
+    if (!user || user.isImpersonating || !canRunJobAudit(user.profile?.role))
       return NextResponse.json(
         { error: "Sign in with your own office account." },
         { status: 403 },
