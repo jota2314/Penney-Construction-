@@ -3,6 +3,7 @@ import { cascadeSchedule, type CascadeInput } from "@/lib/schedule/cascade";
 import { isMasterPhase } from "@/lib/schedule/progress";
 import { signThumbUrls } from "@/lib/image/transform-signed-url";
 import { cachedSignedUrls } from "@/lib/storage/signed-url-cache";
+import { makeSubNameScrubber } from "@/lib/portal/scrub-sub-names";
 import type {
   PortalData,
   PortalDocument,
@@ -114,7 +115,7 @@ export async function loadPortalData(
 
   const [
     projectRes, scheduleRes, paymentsRes, changeOrdersRes, selectionsRes, photoLogsRes,
-    todayPhasesRes, tomorrowPhasesRes, liveLogsRes, sheetsRes, docsRes, invoicesRes,
+    todayPhasesRes, tomorrowPhasesRes, liveLogsRes, sheetsRes, docsRes, invoicesRes, subsRes,
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -191,7 +192,11 @@ export async function loadPortalData(
       .not("sent_to_client_at", "is", null)
       .neq("status", "draft")
       .order("invoice_number", { ascending: true }),
+    // Sub names to strip from schedule text: the client never sees who the
+    // subs are (Jorge, 12/18). Inactive subs too; old phases carry their names.
+    supabase.from("subcontractors").select("company_name, contact_name").limit(5000),
   ]);
+  const scrubSubNames = makeSubNameScrubber(subsRes.data || []);
 
   const proj = projectRes.data;
   if (!proj) return null;
@@ -205,7 +210,7 @@ export async function loadPortalData(
     const row = p as unknown as { name: string; color: string | null; event_type: string | null; client_completed_at: string | null };
     return {
       id: p.id,
-      name: row.name,
+      name: scrubSubNames(row.name) || "Scheduled work",
       status: p.status,
       color: row.color,
       event_type: row.event_type,
@@ -270,8 +275,8 @@ export async function loadPortalData(
     // Two crew rows with the same task (one per person) read as one line.
     const seen = new Set<string>();
     const tasks = (rows || [])
-      .filter((t) => { const k = t.name.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
-      .map((t) => ({ name: t.name, description: t.description ?? null }));
+      .map((t) => ({ name: scrubSubNames(t.name) || "Scheduled work", description: scrubSubNames(t.description) || null }))
+      .filter((t) => { const k = t.name.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
     const ids = new Set<string>();
     (rows || []).forEach((t) => (t.assigned_employee_ids ?? []).forEach((id) => ids.add(id)));
     return { tasks, planned_count: ids.size };
