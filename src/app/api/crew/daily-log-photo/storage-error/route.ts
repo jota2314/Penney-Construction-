@@ -4,7 +4,7 @@ import { getUser } from "@/lib/auth/get-user";
 import { z } from "zod";
 
 const report = z.object({
-  stage: z.enum(["save", "restore", "upload", "unreadable"]),
+  stage: z.enum(["save", "restore", "upload", "unreadable", "too_large"]),
   logId: z.string().uuid().optional(),
   /** What saved the photos after the full-size store failed. */
   fallback: z.enum(["shrunk", "memory"]).optional(),

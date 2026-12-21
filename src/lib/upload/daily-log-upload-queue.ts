@@ -52,6 +52,19 @@ const MAX_CONCURRENT_SHRINK = 2;
 const UPLOAD_TIMEOUT_MS = 45000;
 const SHRINK_TIMEOUT_MS = 20000;
 const READ_CHECK_TIMEOUT_MS = 10000;
+/**
+ * Largest body the upload routes accept. Vercel rejects requests over 4.5 MB
+ * with a 413 before our code runs, so leave room for the form fields.
+ */
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+/** The photo can't be made small enough to upload; retrying can never help. */
+class TooLargePhotoError extends Error {
+  constructor(detail: string) {
+    super(`Photo too large to upload: ${detail}`);
+    this.name = "TooLargePhotoError";
+  }
+}
 
 /** The phone's saved copy of a photo can no longer be read, so it can never upload. */
 class UnreadablePhotoError extends Error {
@@ -148,6 +161,8 @@ interface Queue {
   recoveryError?: string;
   /** Saved photos dropped because the phone could no longer read them. */
   lost?: number;
+  /** Photos dropped because they could not be shrunk under the upload limit. */
+  tooBig?: number;
   /** Sub queue only. The crew counters stay on the globals below. */
   counts?: Counters;
 }
@@ -163,6 +178,8 @@ export interface QueueState {
   recoveryError?: string;
   /** Saved photos that could not be read back and were dropped. The user has to add them again. */
   lost?: number;
+  /** Photos too big to upload even after shrinking. The user has to add them again. */
+  tooBig?: number;
 }
 
 type CounterKey = keyof Counters;
@@ -234,6 +251,7 @@ function notify(scope: UploadScope = "crew") {
     memoryOnly: q.memoryOnlyIds.size,
     recoveryError: q.recoveryError,
     lost: q.lost ?? 0,
+    tooBig: q.tooBig ?? 0,
   };
   q.listeners.forEach((fn) => fn(state));
 }
@@ -284,7 +302,7 @@ export async function shrinkPhotos(
  * identical. Best effort: never blocks or fails the upload.
  */
 async function reportStorageFailure(
-  stage: "save" | "restore" | "upload" | "unreadable",
+  stage: "save" | "restore" | "upload" | "unreadable" | "too_large",
   error: unknown,
   logId?: string,
   items: QueueItem[] = [],
@@ -329,7 +347,19 @@ async function reportStorageFailure(
 async function processOne(item: QueueItem, scope: UploadScope): Promise<void> {
   if (!(await isReadable(item.file))) throw new UnreadablePhotoError();
   // Photos queued before shrinking moved ahead of storage still need it.
-  const body = item.shrunk ? item.file : (await shrink(item.file)).file;
+  let body = item.shrunk ? item.file : (await shrink(item.file)).file;
+  if (body.size > MAX_UPLOAD_BYTES) {
+    // Shrinking failed or wasn't enough (very high-res camera photos). Try
+    // once more, smaller; sending it as is only earns a 413 on every retry.
+    try {
+      body = await withTimeout(compressImage(item.file, 1200, 0.7), SHRINK_TIMEOUT_MS, "Shrinking photo");
+    } catch {
+      // Keep the original; the size check below decides.
+    }
+  }
+  if (body.size > MAX_UPLOAD_BYTES) {
+    throw new TooLargePhotoError(`${body.size} bytes after shrinking (${item.file.size} original)`);
+  }
 
   const fd = new FormData();
   fd.append("logId", item.logId);
@@ -344,6 +374,7 @@ async function processOne(item: QueueItem, scope: UploadScope): Promise<void> {
       body: fd,
       signal: controller.signal,
     });
+    if (res.status === 413) throw new TooLargePhotoError(`server refused ${body.size} bytes (413)`);
     if (!res.ok) {
       const data = await res.json().catch(() => null);
       throw new Error(data?.error || `Upload failed (${res.status})`);
@@ -390,6 +421,17 @@ function pump(scope: UploadScope = "crew") {
           reportOnce("unreadable", err, item, scope);
           return;
         }
+        if (err instanceof TooLargePhotoError && scope === "crew") {
+          // Can never upload: drop it so the banner doesn't sit on
+          // "Uploading 0/N" forever, and tell the user to add it again.
+          if (!item.memoryOnly) void removePhoto(item.id).catch(() => {});
+          q.memoryOnlyIds.delete(item.id);
+          q.knownIds.delete(item.id);
+          q.tooBig = (q.tooBig ?? 0) + 1;
+          addCount(scope, "total", -1);
+          reportOnce("too_large", err, item, scope);
+          return;
+        }
         // Retry up to 2 times for transient network errors.
         if (item.attempts < 2) {
           q.pending.push({ ...item, attempts: item.attempts + 1 });
@@ -425,7 +467,7 @@ function pump(scope: UploadScope = "crew") {
 // One report per log and reason per app session: a dead batch of 18 photos
 // should not send 18 identical reports, on every retry.
 const reported = new Set<string>();
-function reportOnce(stage: "upload" | "unreadable", error: unknown, item: QueueItem, scope: UploadScope) {
+function reportOnce(stage: "upload" | "unreadable" | "too_large", error: unknown, item: QueueItem, scope: UploadScope) {
   const key = `${scope}:${stage}:${item.logId}`;
   if (reported.has(key)) return;
   reported.add(key);
@@ -436,6 +478,7 @@ function reportOnce(stage: "upload" | "unreadable", error: unknown, item: QueueI
 export function dismissLostPhotos(scope: UploadScope = "crew"): void {
   const s = asScope(scope);
   getQueue(s).lost = 0;
+  getQueue(s).tooBig = 0;
   notify(s);
 }
 

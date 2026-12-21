@@ -27,8 +27,9 @@ export function UploadQueueBanner() {
   const uploading = state.pending + state.inFlight > 0;
   // Once drained, keep failures on screen (the queue clears them after a delay).
   const lost = state.lost ?? 0;
+  const tooBig = state.tooBig ?? 0;
   if (!uploading && state.failed === 0 && !state.recoveryError) {
-    if (lost === 0) return null;
+    if (lost === 0 && tooBig === 0) return null;
     // Saved copies the phone could no longer read. They were dropped so the
     // banner can't sit on "uploading" forever; the originals are in the gallery.
     return (
@@ -37,7 +38,9 @@ export function UploadQueueBanner() {
       >
         <CloudUpload className="h-4 w-4 shrink-0 text-red-400" />
         <span className="text-xs font-medium text-red-300">
-          {lost} photo{lost > 1 ? "s" : ""} from an earlier post could not be read on this phone. Open that post and add {lost > 1 ? "them" : "it"} again from your gallery.
+          {lost > 0 && <>{lost} photo{lost > 1 ? "s" : ""} from an earlier post could not be read on this phone. </>}
+          {tooBig > 0 && <>{tooBig} photo{tooBig > 1 ? "s were" : " was"} too large to upload. </>}
+          Open that post and add {lost + tooBig > 1 ? "them" : "it"} again from your gallery.
         </span>
         <button type="button" onClick={() => dismissLostPhotos()} className="shrink-0 text-xs font-semibold text-amber-300">OK</button>
       </div>
