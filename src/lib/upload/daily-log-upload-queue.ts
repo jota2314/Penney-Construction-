@@ -358,6 +358,12 @@ async function processOne(item: QueueItem, scope: UploadScope): Promise<void> {
     }
   }
   if (body.size > MAX_UPLOAD_BYTES) {
+    // The phone can't shrink it. Crew photos go straight to storage at full
+    // size and the server shrinks them; nothing is dropped.
+    if (scope === "crew" && item.file.size <= MAX_DIRECT_BYTES) {
+      await uploadDirect(item);
+      return;
+    }
     throw new TooLargePhotoError(`${body.size} bytes after shrinking (${item.file.size} original)`);
   }
 
@@ -374,7 +380,13 @@ async function processOne(item: QueueItem, scope: UploadScope): Promise<void> {
       body: fd,
       signal: controller.signal,
     });
-    if (res.status === 413) throw new TooLargePhotoError(`server refused ${body.size} bytes (413)`);
+    if (res.status === 413) {
+      if (scope === "crew" && item.file.size <= MAX_DIRECT_BYTES) {
+        await uploadDirect(item);
+        return;
+      }
+      throw new TooLargePhotoError(`server refused ${body.size} bytes (413)`);
+    }
     if (!res.ok) {
       const data = await res.json().catch(() => null);
       throw new Error(data?.error || `Upload failed (${res.status})`);
@@ -383,6 +395,41 @@ async function processOne(item: QueueItem, scope: UploadScope): Promise<void> {
     clearTimeout(timeout);
   }
 }
+
+/** Storage bucket cap for full-size originals (daily-log-photos: 50 MB). */
+const MAX_DIRECT_BYTES = 50 * 1024 * 1024;
+const DIRECT_ENDPOINT = "/api/crew/daily-log-photo/direct";
+
+async function postDirect(step: "sign" | "attach", item: QueueItem, contentType?: string) {
+  const res = await fetch(DIRECT_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ step, logId: item.logId, uploadId: item.id, contentType }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `Direct upload ${step} failed (${res.status})`);
+  return data as { path: string; token: string; contentType: string };
+}
+
+/**
+ * Full-size upload for a photo the phone could not shrink: the original goes
+ * straight to storage on a signed URL (no 4.5 MB server limit), then the
+ * server shrinks it and adds it to the log.
+ */
+async function uploadDirect(item: QueueItem): Promise<void> {
+  const signed = await postDirect("sign", item, item.file.type);
+  const { createClient } = await import("@/lib/supabase/client");
+  const { error } = await withTimeout(
+    createClient().storage.from("daily-log-photos")
+      .uploadToSignedUrl(signed.path, signed.token, item.file, { contentType: signed.contentType, upsert: true }),
+    DIRECT_UPLOAD_TIMEOUT_MS,
+    "Uploading photo",
+  );
+  if (error) throw new Error(`Direct upload failed: ${error.message}`);
+  await postDirect("attach", item);
+}
+
+const DIRECT_UPLOAD_TIMEOUT_MS = 3 * 60 * 1000;
 
 function pump(scope: UploadScope = "crew") {
   const q = getQueue(scope);
