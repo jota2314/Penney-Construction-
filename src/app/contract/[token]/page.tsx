@@ -111,7 +111,7 @@ export default function SignContractPage() {
   const contractPdfUrl = `/api/generate-contract?token=${token}`;
 
   return (
-    <div className="min-h-screen bg-gray-50 py-6 px-4">
+    <div className="min-h-screen bg-gray-50 py-6 px-4" style={{ colorScheme: "light" }}>
       <div className="max-w-xl mx-auto">
 
         {/* Header */}
@@ -212,13 +212,32 @@ export default function SignContractPage() {
                 electronically and to adopting a typed name as a signature.
                 Both are captured here, alongside the IP and timestamp stored
                 on submit, so the signature is defensible if ever disputed. */}
-            <label className="flex items-start gap-2 mb-4 text-sm text-gray-700">
+            {/* The app forces color-scheme: dark, which paints an EMPTY native
+                checkbox solid black on this white page (or hides it on iOS), so
+                it read as already ticked. Draw the box ourselves. */}
+            <label
+              className={`flex items-start gap-3 mb-4 p-3 rounded-lg border-2 text-sm text-gray-700 cursor-pointer ${
+                agreed ? "border-gray-900 bg-gray-50" : "border-amber-500 bg-amber-50"
+              }`}
+            >
               <input
                 type="checkbox"
                 checked={agreed}
                 onChange={(e) => setAgreed(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-gray-900"
+                className="peer sr-only"
               />
+              <span
+                aria-hidden="true"
+                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded border-2 border-gray-900 peer-focus-visible:ring-2 peer-focus-visible:ring-amber-500 ${
+                  agreed ? "bg-gray-900" : "bg-white"
+                }`}
+              >
+                {agreed && (
+                  <svg className="h-4 w-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                )}
+              </span>
               <span>
                 I have read the contract above and agree to its terms, the scope of work, and the
                 contract price of {fmt(contract.contract_total)}. I consent to sign electronically
@@ -248,6 +267,15 @@ export default function SignContractPage() {
             >
               {submitting ? "Processing..." : "Sign Contract"}
             </button>
+            {!submitting && (!agreed || !signature.trim()) && (
+              <p role="status" className="mt-3 text-center text-sm font-medium text-amber-700">
+                {!agreed && !signature.trim()
+                  ? "Not signed yet. Check the box above and type your full name to sign."
+                  : !agreed
+                    ? "Not signed yet. Check the box above to sign."
+                    : "Not signed yet. Type your full name above to sign."}
+              </p>
+            )}
           </div>
 
           {/* Footer */}
