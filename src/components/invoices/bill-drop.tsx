@@ -1,5 +1,6 @@
 "use client";
 
+import { isCardReceiptVendor } from "@/lib/finance/spend-category";
 import { useEffect, useRef, useState } from "react";
 import { v } from "@/components/field-feed/tokens";
 import { compressImage } from "@/lib/image/compress";
@@ -284,8 +285,11 @@ export function BillDrop({ onFiled, resumePath }: { onFiled?: () => void; resume
   const assignedCents = allocations.reduce((s, a) => s + Math.round(a.amount * 100), 0);
   const assigned = assignedCents / 100;
   const balanced = assignedCents === Math.round(total * 100);
+  // Building Center is always on the company card, so it is never "approve for pay".
   const willFilePaid =
-    scan?.scan.documentType === "receipt" || scan?.scan.alreadyPaid === true;
+    scan?.scan.documentType === "receipt" ||
+    scan?.scan.alreadyPaid === true ||
+    isCardReceiptVendor(scan?.scan.vendor);
 
   // Mirrors the server's rule so the checkbox can't promise something the
   // commit route will refuse: A/P only, on a job, fully charged to budget

@@ -90,6 +90,25 @@ export function isMaterialSupplier(vendorName: string | null | undefined): boole
   return !!vendorName && MATERIAL_SUPPLIER_VENDORS.test(vendorName);
 }
 
+/**
+ * Vendors we always pay by company card when we buy, so their paperwork is a
+ * receipt and never a bill to pay, even when it is titled "invoice" or "order"
+ * (Jorge 12/10: "all Building Center ones are receipts no matter what").
+ *
+ * The database enforces the same rule (trg_building_center_receipt flips the
+ * row to paid). The app has to know it BEFORE filing: otherwise it still
+ * believes the bill is unpaid, emails Nicole "good to pay", and skips the
+ * QuickBooks card charge. Mirrors vendor_identity_key() LIKE 'buildingcenter%'.
+ */
+export function isCardReceiptVendor(vendorName: string | null | undefined): boolean {
+  return (vendorName ?? "")
+    .toLowerCase()
+    .replace(/&amp;/g, "&")
+    .replace(/\b(incorporated|inc|llc|corp|corporation|company|co|the|vendor)\b/g, "")
+    .replace(/[^a-z0-9]/g, "")
+    .startsWith("buildingcenter");
+}
+
 // Gas stations and fuel brands seen in the real books (BJ'S FUEL, ExxonMobil,
 // Shell Oil, Gulf Oil, Speedway, Sunoco, POLO GAS, Cumberland Farms…).
 export const FUEL_VENDORS =

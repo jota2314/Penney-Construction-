@@ -18,6 +18,10 @@ const modules = {
   '@/lib/image/compress': 'exports.compressImage = async file => file;',
   '@/lib/receipts/save-upload': 'exports.saveReceiptUpload = async () => "user/bill.pdf"; exports.savedUploadError = (_, error) => error;',
   '@/lib/actions/daily-logs': 'exports.searchActiveJobs = async () => [{id:"job2",name:"Other job"}];',
+  '@/lib/finance/spend-category': compile('src/lib/finance/spend-category.ts'),
+  '@/lib/money': compile('src/lib/money.ts'),
+  '@/lib/bills/scan-client': compile('src/lib/bills/scan-client.ts'),
+  '@/components/ui/decimal-input': compile('src/components/ui/decimal-input.tsx'),
   component: compile('src/components/invoices/bill-drop.tsx'),
 };
 function makeBundle(modules, component = "BillDrop") { return `const process = {env:{NODE_ENV:'production'}}; const modules = {${Object.entries(modules).map(([key, code]) => `${JSON.stringify(key)}:function(module,exports,require){${code}\n}`).join(',')}}; const cache={}; function require(id){if(!cache[id]){const m=cache[id]={exports:{}};modules[id](m,m.exports,require);}return cache[id].exports;} require('react-dom/client').createRoot(document.getElementById('root')).render(require('react').createElement(require('component')[${JSON.stringify(component)}]));`; }
@@ -89,7 +93,7 @@ function commitRoute({bookedBills=[]}={}) {
     // The real duplicate rule, run against the bills this test puts on the job.
     '@/lib/bills/duplicate':(()=>{const m={exports:{}};new Function('require','module','exports',compile('src/lib/bills/duplicate.ts'))(()=>({}),m,m.exports);return m.exports;})(),
     '@/lib/subs/resolve-subcontractor':{resolveSubcontractorId:async()=>null},
-    '@/lib/finance/spend-category':{resolveVendorType:()=> 'subcontractor'},
+    '@/lib/finance/spend-category':{resolveVendorType:()=> 'subcontractor',isMaterialSupplier:()=>false,isCardReceiptVendor:()=>false},
     '@/lib/finance/quote-detection':{detectQuoteDocument:()=>({isQuote:false})},
     '@/lib/finance/credit-detection':{detectCreditDocument:()=>({isCredit:false})},
     '@/lib/auth/role-access':{canApproveBillPay:()=>false},
@@ -198,4 +202,20 @@ test('decimal splits add exactly in cents without floating-point drift',async()=
     const {post,inserted}=commitRoute();const response=await post({...body,amount,allocations:[{lineItemId:'line',amount:first},{lineItemId:'line2',amount:second}]});
     assert.equal(response.status,200);assert.equal(inserted[0].amount,amount);
   }
+});
+
+// Building Center is always on the company card, so its screen never offers "Approve for pay".
+for (const [vendor, offersApproval] of [['Building Center of Essex', false], ['Hastings Floor Covering', true]]) test(`bill screen for ${vendor}`, async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    await page.setContent('<div id="root"></div>');
+    await page.evaluate(scan => { window.fetch = async () => ({ok:true,json:async()=>structuredClone(scan)}); }, {...scan, scan:{...scan.scan, vendor}});
+    await page.addScriptTag({content:makeBundle(modules)});
+    await page.locator('input[type=file]').setInputFiles({name:'invoice.pdf',mimeType:'application/pdf',buffer:Buffer.from('test')});
+    await page.getByLabel('Invoice total', {exact:true}).waitFor();
+    const text = await page.locator('#root').innerText();
+    assert.equal(/approve for pay/i.test(text), offersApproval, text);
+    assert.equal(/files as paid/i.test(text), !offersApproval, text);
+  } finally { await browser.close(); }
 });

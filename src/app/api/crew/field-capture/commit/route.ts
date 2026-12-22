@@ -6,6 +6,7 @@ import { notifyFieldInvoiceCaptured } from "@/lib/notifications/tagged-mentions"
 import { ownsBillUpload, loadBillRead } from "@/lib/bills/read-store";
 import { resolveSubcontractorId } from "@/lib/subs/resolve-subcontractor";
 import { detectQuoteDocument } from "@/lib/finance/quote-detection";
+import { isCardReceiptVendor } from "@/lib/finance/spend-category";
 import { detectCreditDocument } from "@/lib/finance/credit-detection";
 import {
   pushVendorExpenseToQuickBooks,
@@ -142,11 +143,14 @@ export async function POST(request: NextRequest) {
     // say otherwise — the method decides which QBO account the expense draws on.
     // 'on_account' is the house-account pickup: signed for, NOT paid — the
     // supplier bills later, so it files unpaid and stays out of QuickBooks.
-    const paymentMethod = ["credit_card", "check", "cash", "on_account"].includes(
+    const pickedMethod = ["credit_card", "check", "cash", "on_account"].includes(
       String(body?.paymentMethod),
     )
       ? String(body?.paymentMethod)
       : "credit_card";
+    // Building Center never bills us later: it goes on the company card.
+    const paymentMethod =
+      pickedMethod === "on_account" && isCardReceiptVendor(vendorName) ? "credit_card" : pickedMethod;
     const isOnAccount = paymentMethod === "on_account";
     const summary = typeof body?.summary === "string" ? body.summary : null;
     const extractedText =

@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveBillCaller } from "@/lib/bills/caller";
 import { duplicateReviewReason, findBookedDuplicate } from "@/lib/bills/duplicate";
 import { resolveSubcontractorId } from "@/lib/subs/resolve-subcontractor";
-import { isMaterialSupplier, resolveVendorType } from "@/lib/finance/spend-category";
+import { isCardReceiptVendor, isMaterialSupplier, resolveVendorType } from "@/lib/finance/spend-category";
 import { detectQuoteDocument } from "@/lib/finance/quote-detection";
 import { detectCreditDocument } from "@/lib/finance/credit-detection";
 import { canApproveBillPay } from "@/lib/auth/role-access";
@@ -74,7 +74,10 @@ export async function POST(request: NextRequest) {
       project = data;
     }
 
-    const isPaid = body?.paid === true;
+    // Building Center is always bought on the company card: file it as a paid
+    // receipt whatever the screen said, so nobody is told to pay it again.
+    const cardReceipt = isCardReceiptVendor(vendorName);
+    const isPaid = body?.paid === true || cardReceipt;
 
     // Approving at the moment of filing — the person putting the bill in picks
     // the line and clears it for pay in one pass, instead of filing here and
@@ -86,11 +89,10 @@ export async function POST(request: NextRequest) {
     const approverEmail = resolved.caller.email;
     const wantsApproval = body?.approveForPay === true && !isPaid;
     const canApprove = wantsApproval && canApproveBillPay(approverEmail);
-    const paymentMethod = ["credit_card", "check", "cash", "ach"].includes(
-      String(body?.paymentMethod),
-    )
-      ? String(body?.paymentMethod)
-      : "credit_card";
+    const paymentMethod =
+      !cardReceipt && ["credit_card", "check", "cash", "ach"].includes(String(body?.paymentMethod))
+        ? String(body?.paymentMethod)
+        : "credit_card";
 
     // Who paid decides which Capital One subaccount the QBO expense draws on.
     // Only accept a real profile id; anything else falls back to the filer.

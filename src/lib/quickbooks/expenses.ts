@@ -695,8 +695,13 @@ export async function pushVendorBillToQuickBooks(
     }
     const ids = rows.map((r) => r.id);
 
-    // Paid rows go through the Purchase path, not A/P.
-    if (rows.some((r) => r.payment_status === "paid")) return { error: null };
+    // Paid rows go through the Purchase path, not A/P. Hand them over instead
+    // of returning quietly: the database can flip a row to paid as it is saved,
+    // and a silent return left it out of QuickBooks with no error to retry.
+    if (rows.some((r) => r.payment_status === "paid")) {
+      const { error } = await pushVendorExpenseToQuickBooks(ids);
+      return { error };
+    }
 
     const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
     if (total === 0) return { error: null };
