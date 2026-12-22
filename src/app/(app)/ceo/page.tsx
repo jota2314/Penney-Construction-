@@ -8,6 +8,7 @@ import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { CeoDashboard, type Period, type PeriodView, type ProjectHealth } from "@/components/ceo/ceo-dashboard";
 import { fetchTimeEntriesCompat } from "@/lib/crew/time-entries-compat";
 import { getOverheadReport } from "@/lib/finance/overhead";
+import { splitCardPayoffs } from "@/lib/finance/card-spend";
 import { SPEND_CATEGORIES, spendCategoryFor } from "@/lib/finance/spend-category";
 import { buildOpenBills } from "@/lib/finance/open-bills";
 import { publishedCollectionPlan } from "@/lib/finance/published-collection-plan";
@@ -49,6 +50,7 @@ export default async function CeoPage() {
     invoices,
     payments,
     bankLines,
+    cardLines,
     { data: timeEntries },
     { data: liveClockIns },
     { data: changeOrders },
@@ -90,6 +92,16 @@ export default async function CeoPage() {
         .from("bank_transactions")
         .select("id, txn_date, amount, direction, description, category_key")
         .like("source", "eastern%")
+        .order("txn_date")
+        .order("id")
+        .range(from, to)
+    ),
+    // Capital One statement lines: what each card payoff actually bought.
+    fetchAllRows((from, to) =>
+      supabase
+        .from("bank_transactions")
+        .select("id, txn_date, amount, direction, description, category_key")
+        .eq("source", "capone")
         .order("txn_date")
         .order("id")
         .range(from, to)
@@ -154,9 +166,19 @@ export default async function CeoPage() {
   for (const b of eastern) {
     if (b.direction !== "debit") continue;
     const day = b.txn_date!.slice(0, 10);
-    if (b.category_key === "card_payoff") billOut.push({ day, amount: Number(b.amount || 0), category: "cardpay" });
-    else if (isAdpLine(b.description)) billOut.push({ day, amount: Number(b.amount || 0), category: "labor" });
+    if (b.category_key === "card_payoff") continue;
+    if (isAdpLine(b.description)) billOut.push({ day, amount: Number(b.amount || 0), category: "labor" });
   }
+  // A payoff says nothing about where the money went, so it is shown as the
+  // materials, fuel, permits etc. bought on the card (Jorge 12/22/26).
+  billOut.push(
+    ...splitCardPayoffs(
+      eastern
+        .filter((b) => b.direction === "debit" && b.category_key === "card_payoff")
+        .map((b) => ({ day: b.txn_date!.slice(0, 10), amount: Number(b.amount || 0) })),
+      cardLines || [],
+    ),
+  );
 
   // A bounced client check is a deposit plus a "RETURN DEPOSIT ITEM" debit.
   // That money never came in, so the return comes off Money in rather than

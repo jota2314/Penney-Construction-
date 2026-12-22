@@ -226,6 +226,8 @@ export const SPEND_CATEGORIES: Record<string, SpendCategory> = {
   // Assigned directly by the Spent page to card-payoff bank lines (Capital
   // One / Amex payments out of Eastern) — no account rule maps here.
   cardpay: cat("cardpay", "Card payoff", "Credit Card Payments", "bg-stone-500/15 text-stone-500", "bg-stone-500"),
+  // Card purchases whose merchant name does not say what was bought.
+  cardother: cat("cardother", "Other card charges", "Uncategorized Expense", "bg-neutral-500/15 text-neutral-500", "bg-neutral-500"),
 };
 
 const BY_ACCOUNT: Record<string, SpendCategory> = Object.fromEntries(
