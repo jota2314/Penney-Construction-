@@ -91,7 +91,7 @@ export async function loadPortalData(
 
   let selectionsQuery = supabase
     .from("client_selections")
-    .select("id, category, description, status, allowance_amount, options, selected_option_id, selected_value, selected_at, sort_order, client_visible, client_done_at, client_dismissed_at")
+    .select("id, category, description, status, allowance_amount, options, selected_option_id, selected_value, selected_at, sort_order, client_visible, client_done_at, client_dismissed_at, is_precon, section, client_note, help_requested_at")
     .eq("project_id", projectId)
     .order("sort_order", { ascending: true })
     .order("created_at", { ascending: true });
@@ -115,7 +115,7 @@ export async function loadPortalData(
 
   const [
     projectRes, scheduleRes, paymentsRes, changeOrdersRes, selectionsRes, photoLogsRes,
-    todayPhasesRes, tomorrowPhasesRes, liveLogsRes, sheetsRes, docsRes, invoicesRes, subsRes,
+    todayPhasesRes, tomorrowPhasesRes, liveLogsRes, sheetsRes, docsRes, invoicesRes, subsRes, accessRes,
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -195,6 +195,7 @@ export async function loadPortalData(
     // Sub names to strip from schedule text: the client never sees who the
     // subs are (Jorge, 12/18). Inactive subs too; old phases carry their names.
     supabase.from("subcontractors").select("company_name, contact_name").limit(5000),
+    supabase.from("client_portal_access").select("picks_submitted_at").eq("project_id", projectId).maybeSingle(),
   ]);
   const scrubSubNames = makeSubNameScrubber(subsRes.data || []);
 
@@ -319,7 +320,13 @@ export async function loadPortalData(
   };
   const docRows = (docsRes.data || []) as DocRow[];
 
+  // Pre-construction picks are kept apart from the regular decisions.
+  const allDecisions = (selectionsRes.data || []) as PortalData["selections"];
+  const decisions = allDecisions.filter((s) => !s.is_precon);
+  const pickRows = allDecisions.filter((s) => s.is_precon);
+
   const signed = await signAll(supabase, [
+    ...pickRows.flatMap((p) => (p.options ?? []).map((o) => ({ bucket: o.image_bucket ?? null, path: o.image_path ?? null }))),
     ...sheets.map((s) => ({ bucket: s.pdf_bucket, path: s.pdf_path })),
     ...items.map((i) => ({ bucket: i.image_bucket, path: i.image_path })),
     ...docRows.map((d) => ({ bucket: d.storage_bucket, path: d.storage_path })),
@@ -327,6 +334,14 @@ export async function loadPortalData(
   ]);
   const urlOf = (bucket: string | null, path: string | null) =>
     bucket && path ? signed.get(`${bucket}/${path}`) ?? null : null;
+
+  const picks = pickRows.map((p) => ({
+    ...p,
+    options: (p.options ?? []).map(({ image_bucket, image_path, ...o }) => ({
+      ...o,
+      image_url: urlOf(image_bucket ?? null, image_path ?? null) ?? o.image_url,
+    })),
+  }));
 
   let selectionSheet: PortalSelectionSheet | null = null;
   if (current) {
@@ -455,7 +470,6 @@ export async function loadPortalData(
   }
 
   // ---- what we need from the client
-  const decisions = (selectionsRes.data || []) as PortalData["selections"];
   const needed: PortalNeed[] = [];
   if (proj.contract_token && contractStatus && !proj.contract_client_signed_at) {
     needed.push({ kind: "contract", title: "Review and sign your contract", url: preview ? null : `/contract/${proj.contract_token}` });
@@ -470,6 +484,11 @@ export async function loadPortalData(
       needed.push({ kind: "decision", title: `Choose: ${s.category}`, detail: s.description, tab: "selections" });
     }
   }
+
+  // Before a contract is signed the portal is only for picking and reading
+  // documents: an estimate total must never show up as "your contract".
+  const preContract = ["lead", "estimating", "proposal_sent"].includes(proj.status)
+    && !proj.contract_client_signed_at && payments.length === 0;
 
   return {
     mode,
@@ -487,12 +506,15 @@ export async function loadPortalData(
       address: [proj.address, proj.city, proj.state].filter(Boolean).join(", "),
       status: proj.status,
     },
-    financials: buildFinancials(Number(proj.contract_value || 0), payments, changeOrders),
+    financials: preContract ? null : buildFinancials(Number(proj.contract_value || 0), payments, changeOrders),
     schedule,
     payments,
     change_orders: changeOrders,
     invoices,
     selections: decisions,
+    picks,
+    picks_submitted_at: (accessRes.data?.picks_submitted_at as string | null) ?? null,
+    pre_contract: preContract,
     selection_sheet: selectionSheet,
     documents,
     design_cover: designCover,

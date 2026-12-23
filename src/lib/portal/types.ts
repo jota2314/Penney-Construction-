@@ -1,7 +1,13 @@
 // Shapes the client portal API returns and the portal page renders. Shared by
 // /api/portal (client), /api/portal/preview (staff) and the portal view.
 
-export interface SelectionOption { id: string; label: string; description?: string; image_url?: string; price_delta?: number }
+export interface SelectionOption {
+  id: string; label: string; description?: string; image_url?: string; price_delta?: number;
+  /** Cost next to the other options of the same choice: 1 lowest, 3 highest. */
+  level?: 1 | 2 | 3;
+  /** A picture the office uploaded; the loader turns it into image_url. */
+  image_bucket?: string; image_path?: string;
+}
 
 /** A decision row from client_selections (option picker / owner-supplied). */
 export interface PortalDecision {
@@ -19,6 +25,12 @@ export interface PortalDecision {
   /** The client tapped Done / Not needed on their portal. */
   client_done_at?: string | null;
   client_dismissed_at?: string | null;
+  /** Pre-construction choice, picked before the job is priced. */
+  is_precon?: boolean;
+  section?: string | null;
+  client_note?: string | null;
+  /** The client asked us to recommend one. */
+  help_requested_at?: string | null;
 }
 
 export type SelectionItemStatus = "selected" | "proposed" | "pending" | "reused" | "ordered" | "installed";
@@ -154,6 +166,12 @@ export interface PortalData {
   change_orders: PortalChangeOrder[];
   invoices: PortalInvoice[];
   selections: PortalDecision[];
+  /** Pre-construction choices, kept apart from `selections`. */
+  picks: PortalDecision[];
+  /** When the client sent their picks; null = still open. */
+  picks_submitted_at: string | null;
+  /** No signed contract yet: no schedule, payments or prices are shown. */
+  pre_contract: boolean;
   selection_sheet: PortalSelectionSheet | null;
   documents: PortalDocument[];
   design_cover: PortalDesignCover | null;

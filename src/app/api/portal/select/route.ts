@@ -53,6 +53,8 @@ export async function POST(request: NextRequest) {
     .eq("project_id", portal.project_id)
     // A row hidden from the client can't be picked through a stale page.
     .eq("client_visible", true)
+    // Pre-construction picks go through /api/portal/picks (they lock on submit).
+    .eq("is_precon", false)
     .single();
 
   if (!selection) return NextResponse.json({ error: "Selection not found" }, { status: 404 });

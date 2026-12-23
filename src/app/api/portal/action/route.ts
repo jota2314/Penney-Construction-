@@ -113,6 +113,7 @@ export async function POST(request: NextRequest) {
       .eq("id", id)
       .eq("project_id", portal.project_id)
       .eq("client_visible", true)
+      .eq("is_precon", false) // those go through /api/portal/picks
       .single();
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
     let patch: Record<string, unknown>;

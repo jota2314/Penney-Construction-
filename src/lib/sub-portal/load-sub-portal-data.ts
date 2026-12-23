@@ -1101,6 +1101,8 @@ export async function loadSubJob(opts: LoadSubJobOptions): Promise<SubJobResult>
       .from("client_selections")
       .select("id, category, description, status, selected_value")
       .eq("project_id", projectId)
+      // Pre-construction choices reach subs only once published and picked.
+      .or("is_precon.eq.false,and(client_visible.eq.true,status.eq.selected)")
       .order("sort_order", { ascending: true }),
     supabase
       .from("quote_requests")

@@ -19,6 +19,8 @@ import type {
 } from "@/lib/portal/types";
 import { portalFont } from "./portal-font";
 import { ScheduleTab } from "./schedule-tab";
+import { PreconPicks, PreconPicksHomeCard } from "./precon-picks";
+import { isAnswered } from "@/lib/precon/picks";
 
 const CONTACT_EMAIL = "jbetancur@penneyconstructioninc.com";
 const CONTACT_PHONE = "978-621-4387";
@@ -182,6 +184,13 @@ export function ClientPortalView({ data, token, onReload }: ClientPortalViewProp
   const visibleDecisions = data.selections.filter((s) => s.client_visible !== false);
   const pendingDecisions = visibleDecisions.filter((s) => s.status === "pending" && !s.client_dismissed_at).length;
 
+  // Pre-construction picks: drafts count only in the staff preview.
+  const livePicks = data.picks.filter((p) => p.client_visible !== false);
+  const openPicks = data.picks_submitted_at ? 0 : livePicks.filter((p) => !isAnswered(p)).length;
+  const picksWaiting = livePicks.length > 0 && !data.picks_submitted_at;
+  // Nothing to show in these until there's a contract.
+  const tabs = data.pre_contract ? TABS.filter(([k]) => k === "home" || k === "selections" || k === "documents") : TABS;
+
   return (
     <div className={`pc-portal ${portalFont.className} min-h-screen`}>
       <style>{`
@@ -237,8 +246,8 @@ export function ClientPortalView({ data, token, onReload }: ClientPortalViewProp
       {/* ---------------- TABS ---------------- */}
       <nav className="sticky top-0 z-20 border-y border-[var(--line)] bg-[var(--paper)]/95 backdrop-blur">
         <div className="tabs mx-auto flex max-w-2xl gap-1.5 overflow-x-auto px-3 py-2" style={{ scrollbarWidth: "none" }}>
-          {TABS.map(([key, label]) => {
-            const badge = key === "home" ? data.needed.length : key === "selections" ? pendingDecisions : 0;
+          {tabs.map(([key, label]) => {
+            const badge = key === "home" ? data.needed.length + (picksWaiting ? 1 : 0) : key === "selections" ? pendingDecisions + openPicks : 0;
             const active = tab === key;
             return (
               <button key={key} onClick={() => go(key)}
@@ -257,7 +266,12 @@ export function ClientPortalView({ data, token, onReload }: ClientPortalViewProp
         {tab === "home" && <HomeTab data={data} schedule={clientSchedule} go={go} hideAmounts={hideAmounts} upcoming={activity.upcoming.slice(0, 3)} today={today} />}
         {tab === "schedule" && <ScheduleTab phases={clientSchedule} action={action} />}
         {tab === "selections" && (
-          <SelectionsTab data={data} decisions={preview ? data.selections : visibleDecisions} token={token} onReload={onReload} action={action} />
+          <>
+            <PreconPicks picks={data.picks} submittedAt={data.picks_submitted_at} token={preview ? undefined : token} preview={preview} mailto={mailto} onReload={onReload} />
+            {(data.picks.length === 0 || data.selection_sheet || data.selections.length > 0) && (
+              <SelectionsTab data={data} decisions={preview ? data.selections : visibleDecisions} token={token} onReload={onReload} action={action} />
+            )}
+          </>
         )}
         {tab === "documents" && <DocumentsTab docs={data.documents} />}
         {tab === "payments" && <PaymentsTab data={data} mailto={mailto} hidden={hideAmounts} onToggle={toggleAmounts} />}
@@ -313,8 +327,9 @@ function HomeTab({ data, schedule, go, upcoming, today, hideAmounts }: { data: P
   return (
     <>
       {data.design_cover && <DesignHero cover={data.design_cover} />}
+      {data.picks.length > 0 && <PreconPicksHomeCard picks={data.picks} submittedAt={data.picks_submitted_at} onOpen={() => go("selections")} />}
 
-      {data.needed.length === 0 ? (
+      {data.needed.length === 0 ? data.picks.length > 0 && !data.picks_submitted_at ? null : (
         <section className="card flex items-center gap-3 p-4">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EEF5F0] text-[#2F6B4F]">
             <Check className="h-5 w-5" strokeWidth={3} aria-hidden />
@@ -381,7 +396,7 @@ function HomeTab({ data, schedule, go, upcoming, today, hideAmounts }: { data: P
         </section>
       )}
 
-      <section className="card p-4">
+      {!data.pre_contract && <section className="card p-4">
         <div className="flex items-center justify-between">
           <p className="label">Up next</p>
           {schedule.length > 0 && <button onClick={() => go("schedule")} className="text-[14px] font-bold text-[var(--accent-dark)]">Full schedule</button>}
@@ -406,14 +421,14 @@ function HomeTab({ data, schedule, go, upcoming, today, hideAmounts }: { data: P
             })}
           </ul>
         )}
-      </section>
+      </section>}
 
-      <SelectionsCard data={data} onOpen={() => go("selections")} />
+      {(data.picks.length === 0 || data.selection_sheet || data.selections.length > 0) && <SelectionsCard data={data} onOpen={() => go("selections")} />}
       <PaymentsCard data={data} onOpen={() => go("payments")} hidden={hideAmounts} />
 
       <div className="grid grid-cols-2 gap-3">
-        <DocumentsTile docs={data.documents} onOpen={() => go("documents")} />
-        <PhotosTile photos={data.photos} onOpen={() => go("photos")} />
+        {(!data.pre_contract || data.documents.length > 0) && <DocumentsTile docs={data.documents} onOpen={() => go("documents")} />}
+        {!data.pre_contract && <PhotosTile photos={data.photos} onOpen={() => go("photos")} />}
       </div>
     </>
   );

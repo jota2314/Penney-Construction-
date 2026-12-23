@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { setLogClientHidden } from "@/lib/actions/portal-photos";
 import { SelectionsLogPanel } from "./selections-log-panel";
 import { PortalDocumentCover } from "./portal-document-cover";
+import { PreconPicksPanel } from "./precon-picks-panel";
 
 // What the client sees on the portal, and the switch that puts it there.
 // Selection sheets and documents are STAGED until someone presses Publish;
@@ -69,7 +70,7 @@ export function PortalContentManager({ projectId, userId, portal }: { projectId:
         .eq("project_id", projectId).order("sort_order").order("created_at", { ascending: false }),
       supabase.from("client_selections")
         .select("id, category, status, client_visible, client_done_at, client_dismissed_at, selected_value")
-        .eq("project_id", projectId).order("sort_order"),
+        .eq("project_id", projectId).eq("is_precon", false).order("sort_order"), // picks have their own panel
       supabase.from("project_files")
         .select("id, filename, storage_bucket, storage_path, created_at")
         .eq("project_id", projectId).ilike("filename", "%.pdf").order("created_at", { ascending: false }),
@@ -262,6 +263,8 @@ export function PortalContentManager({ projectId, userId, portal }: { projectId:
           ))}
         </ol>
       </section>
+
+      <PreconPicksPanel projectId={projectId} userId={userId} />
 
       {/* What the client changed from their phone */}
       {clientChanges > 0 && (
