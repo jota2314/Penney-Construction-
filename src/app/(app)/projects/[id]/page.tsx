@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Header } from "@/components/layout/header";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { canManageProjectDocuments } from "@/lib/auth/project-document-access";
-import { canApproveBillPay, canReviewEstimates } from "@/lib/auth/role-access";
+import { canApproveBillPay, canManageClientBilling, canReviewEstimates } from "@/lib/auth/role-access";
 import {
   canSeeRate,
   getRateVisibility,
@@ -212,7 +212,7 @@ export default async function ProjectDetailPage({
     (async () => {
       const { data: links } = await supabase
         .from("project_customers")
-        .select("customer_id, is_primary, created_at")
+        .select("id, customer_id, is_primary, cc_invoices, created_at")
         .eq("project_id", id)
         .order("is_primary", { ascending: false })
         .order("created_at", { ascending: true });
@@ -225,7 +225,10 @@ export default async function ProjectDetailPage({
         .in("id", customerIds);
       const byId = new Map((linkedData ?? []).map((c) => [c.id, c]));
       return (links ?? [])
-        .map((l) => byId.get(l.customer_id))
+        .map((l) => {
+          const c = byId.get(l.customer_id);
+          return c ? { ...c, link_id: l.id as string, cc_invoices: l.cc_invoices as boolean } : null;
+        })
         .filter((c): c is NonNullable<typeof c> => !!c);
     })(),
     // Meetings from the lead that was converted to this project.
@@ -347,9 +350,10 @@ export default async function ProjectDetailPage({
           [] as { id: string; description: string; trade: string | null; is_allowance?: boolean }[],
         ),
 
-    // Primary customer falls back to projects.customer_id when the project
-    // has no join-table rows (covers anything the backfill missed).
-    linkedCustomers.length === 0 && project.customer_id
+    // projects.customer_id is the main client (invoices go to them). Load it
+    // when the join table doesn't carry it, so an extra client never shows as
+    // the main one.
+    project.customer_id && !linkedCustomers.some((c) => c.id === project.customer_id)
       ? supabase
           .from("customers")
           .select("*")
@@ -385,7 +389,8 @@ export default async function ProjectDetailPage({
     })(),
   ]);
 
-  const customer = linkedCustomers[0] ?? fallbackCustomer;
+  const customer = linkedCustomers.find((c) => c.id === project.customer_id) ?? fallbackCustomer ?? linkedCustomers[0] ?? null;
+  const extraClients = linkedCustomers.filter((c) => c.id !== customer?.id);
 
   // The budget view has no allowance column, so tag its rows from the
   // estimate lines: the lifecycle panel marks which prices are allowances.
@@ -578,6 +583,8 @@ export default async function ProjectDetailPage({
           project={project}
           customer={customer}
           linkedCustomers={linkedCustomers}
+          extraClients={extraClients}
+          canManageClients={canManageClientBilling({ role: user.profile?.role, email: user.profile?.email })}
           customers={customers ?? []}
           teamMembers={teamMembers}
           pmName={pmName}

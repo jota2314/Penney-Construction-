@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { sendEmail } from "@/lib/google/gmail";
+import { invoiceCcLine } from "@/lib/finance/invoice-cc";
 
 export const runtime = "nodejs";
 
@@ -56,6 +57,19 @@ export async function POST(request: Request) {
   const clientName = cust?.first_name || "there";
   const resolvedEmail = overrideEmail || cust?.email;
 
+  // Extra clients on the job marked "CC on invoices".
+  const { data: extraClients } = await supabase
+    .from("project_customers")
+    .select("customers(email)")
+    .eq("project_id", inv.project_id)
+    .eq("cc_invoices", true);
+  const defaultCc = invoiceCcLine(
+    DEFAULT_CC,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (extraClients ?? []).map((link: any) => (Array.isArray(link.customers) ? link.customers[0] : link.customers)?.email),
+    resolvedEmail,
+  );
+
   // For a test send, deliver to the signed-in user; otherwise to the client.
   const toEmail = testOnly ? user.email : resolvedEmail;
   if (!toEmail) {
@@ -105,7 +119,7 @@ Thank you,`;
     return NextResponse.json({
       success: true,
       to: toEmail,
-      cc: DEFAULT_CC,
+      cc: defaultCc,
       subject: defaultSubject,
       body: defaultBody,
       attachmentName: `Invoice ${inv.invoice_number} - ${proj?.name || "Project"}.pdf`,
@@ -133,7 +147,8 @@ Thank you,`;
 
   const subject = (typeof overrideSubject === "string" && overrideSubject.trim()) ? overrideSubject.trim() : defaultSubject;
   const body = (typeof overrideBody === "string" && overrideBody.trim()) ? overrideBody : defaultBody;
-  const ccList = (typeof overrideCc === "string" && overrideCc.trim()) ? overrideCc.trim() : DEFAULT_CC;
+  // A CC box the sender cleared drops the extra clients; the office stays on.
+  const ccList = typeof overrideCc === "string" ? (overrideCc.trim() || DEFAULT_CC) : defaultCc;
 
   try {
     const sent = await sendEmail({

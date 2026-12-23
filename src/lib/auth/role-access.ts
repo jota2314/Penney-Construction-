@@ -29,8 +29,9 @@ export const PM_BLOCKED_PREFIXES: readonly string[] = [
 ];
 
 /**
- * Project sub-pages with company pricing/markup that PMs must not open even
- * on their own jobs (estimate build-ups expose margins).
+ * Project sub-pages with company pricing/markup. PMs who run jobs
+ * (CLIENT_BILLING_PM_EMAILS) open them on jobs assigned to them; the layouts
+ * under those pages check the assignment (requireOwnProject). Other PMs don't.
  */
 export const PM_BLOCKED_PROJECT_SUBPAGES = /^\/projects\/[^/]+\/(estimates|pricing|bids)(\/|$)/;
 
@@ -316,6 +317,35 @@ export function canSeeBoardMoney(role: UserRole | string | null | undefined): bo
 }
 
 /**
+ * PMs who run their own jobs hands-on: correct a client invoice, credit it,
+ * match a recorded payment to it, open and edit a bill or receipt, and work
+ * the estimate and bids on jobs assigned to them (Jorge, 12/23: "project
+ * managers will be able to do anything in their projects"). Names, not the role, because the warehouse
+ * manager is a `project_manager` too. Company books, payroll and recording
+ * new payments stay with MONEY_VIEWER_ROLES.
+ *
+ * Keep in step with the SQL `finance_internal.can_manage_client_billing()`,
+ * which is the real gate, and CLIENT_BILLING_PMS in the Penney MCP.
+ */
+export const CLIENT_BILLING_PM_EMAILS: readonly string[] = [
+  "manderson@penneyconstructioninc.com",
+  "hclick@penneyconstructioninc.com",
+];
+
+export function canManageClientBilling(viewer: {
+  role?: UserRole | string | null;
+  email?: string | null;
+} | null | undefined): boolean {
+  if (!viewer?.role) return false;
+  if (MONEY_VIEWER_ROLES.includes(viewer.role)) return true;
+  return viewer.role === "project_manager"
+    && CLIENT_BILLING_PM_EMAILS.includes(viewer.email?.trim().toLowerCase() ?? "");
+}
+
+/** One bill or receipt. Never /spent itself or /spent/review, which are company-wide. */
+const SINGLE_BILL_PATH = /^\/spent\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/?$/i;
+
+/**
  * Who may RUN a single job's financial review and prepare its closeout:
  * the money viewers plus project managers (Milton audits his jobs, 12/17).
  * Deliberately one job at a time: PMs still don't get /finances or the
@@ -473,7 +503,8 @@ export function canAccessPath(
     return canSeeBoardMoney(viewer.role);
   }
   if (!isProjectScopedRole(viewer.role)) return true;
-  if (PM_BLOCKED_PROJECT_SUBPAGES.test(pathname)) return false;
+  if (PM_BLOCKED_PROJECT_SUBPAGES.test(pathname)) return canManageClientBilling(viewer);
+  if (SINGLE_BILL_PATH.test(pathname)) return canManageClientBilling(viewer);
   return !PM_BLOCKED_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`),
   );

@@ -10,7 +10,7 @@ import { resolveSubcontractorId } from "@/lib/subs/resolve-subcontractor";
 import { resolveVendorType } from "@/lib/finance/spend-category";
 import { notifyBillApprovedForPay } from "@/lib/notifications/tagged-mentions";
 import { getUser } from "@/lib/auth/get-user";
-import { canApproveBillPay } from "@/lib/auth/role-access";
+import { canApproveBillPay, canManageClientBilling, canSeeBoardMoney } from "@/lib/auth/role-access";
 import type { InvoicePaymentStatus } from "@/types/database";
 
 interface InvoiceInput {
@@ -160,8 +160,8 @@ export async function updateClientInvoice(
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Not authenticated" };
-  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
-  if (!profile || !["owner", "office_admin", "precon_manager"].includes(profile.role)) {
+  const { data: profile } = await supabase.from("profiles").select("role, email").eq("id", user.id).single();
+  if (!canManageClientBilling(profile)) {
     return { error: "You don't have access to edit client invoices." };
   }
   const { data, error } = await supabase.rpc('revise_client_invoice', {
@@ -229,15 +229,15 @@ export async function getInvoiceReceiptOptions(invoiceId: string, projectId: str
   const supabase = await createClient();
   const {data: {user}} = await supabase.auth.getUser();
   if (!user) return {error: "Not authenticated"};
-  const {data: profile} = await supabase.from('profiles').select('role').eq('id',user.id).single();
-  if (!profile || !['owner','office_admin','precon_manager'].includes(profile.role)) return {error: "You don't have access to apply payments."};
+  const {data: profile} = await supabase.from('profiles').select('role, email').eq('id',user.id).single();
+  if (!canManageClientBilling(profile)) return {error: "You don't have access to apply payments."};
   const {data: invoice,error} = await supabase.from('client_invoices').select('amount').eq('id',invoiceId).eq('project_id',projectId).single();
   if(error || !invoice) return {error: 'Invoice not found in this project.'};
   const rows = await financialRows((f,t) => supabase.from('payments_received')
     .select('id,amount,received_date,description,reference_number,client_invoice_id,review_status')
     .eq('project_id',projectId).order('received_date',{ascending:false}).order('id').range(f,t));
   const applied = rows.filter(r=>r.client_invoice_id===invoiceId).reduce((n,r)=>n+Number(r.amount),0);
-  return {balance:Number(invoice.amount)-applied,receipts:rows.filter(r=>!r.client_invoice_id && r.review_status==='ok' && Number(r.amount)>0)};
+  return {canRecordPayments:canSeeBoardMoney(profile?.role),balance:Number(invoice.amount)-applied,receipts:rows.filter(r=>!r.client_invoice_id && r.review_status==='ok' && Number(r.amount)>0)};
 }
 
 /** Apply an explicitly selected, already recorded receipt in one transaction. */

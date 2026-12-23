@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Header } from "@/components/layout/header";
 import { requireAuth } from "@/lib/auth/require-auth";
+import { isJorge } from "@/lib/auth/role-access";
 import { createClient } from "@/lib/supabase/server";
 import { getProjectFiles } from "@/lib/actions/project-files";
 import { EstimatingHub } from "@/components/projects/estimating-hub";
@@ -13,7 +14,7 @@ export default async function ProjectEstimatesPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requireAuth();
+  const user = await requireAuth();
   const { id } = await params;
   const supabase = await createClient();
 
@@ -73,6 +74,7 @@ export default async function ProjectEstimatesPage({
       />
       <div className="flex flex-1 flex-col gap-4 sm:gap-6 p-4 sm:p-6 overflow-auto">
         <EstimatingHub
+          showCostBook={isJorge(user.profile?.email)}
           project={project}
           estimates={estimates ?? []}
           quotes={quotes ?? []}

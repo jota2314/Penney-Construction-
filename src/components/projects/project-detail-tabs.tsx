@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { ProjectQrCard } from "@/components/site-qr/project-qr-card";
 import { PROJECT_TYPE_LABELS } from "@/lib/constants/project";
+import { ProjectClients, type ExtraClient } from "./project-clients";
 import { ProjectManagerPicker } from "./project-manager-picker";
 import { ProjectDetail } from "./project-detail";
 import { ProjectStatusBadge } from "./project-status-badge";
@@ -115,6 +116,8 @@ interface ProjectDetailTabsProps {
   project: Project;
   customer: Customer | null;
   linkedCustomers: Customer[];
+  extraClients: ExtraClient[];
+  canManageClients: boolean;
   customers: Customer[];
   teamMembers: TeamMember[];
   pmName: string | null;
@@ -189,6 +192,8 @@ export function ProjectDetailTabs({
   project,
   customer,
   linkedCustomers,
+  extraClients,
+  canManageClients,
   customers,
   teamMembers,
   pmName,
@@ -370,6 +375,7 @@ export function ProjectDetailTabs({
               )}
             </div>
           )}
+          <ProjectClients projectId={project.id} clients={extraClients} canEdit={canManageClients} />
           <ProjectManagerPicker projectId={project.id} assignedPm={project.assigned_pm} members={teamMembers} canEdit={canAssignManager} />
           {(pmName || estimatorName) && (
             <div className="hidden items-center gap-1.5 text-xs md:flex">
@@ -658,6 +664,7 @@ export function ProjectDetailTabs({
             .filter((l) => !l.is_section_header)
             .map((l) => ({ id: l.line_item_id, description: l.description }))}
           canApprovePay={canApprovePay}
+          canEditBills={canManageClients}
         />
       </TabsContent>
 

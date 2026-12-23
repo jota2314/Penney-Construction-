@@ -23,6 +23,7 @@ import { createClient } from "@/lib/supabase/client";
 import { updateInvoicePayment, deleteInvoice, approveInvoiceForPay } from "@/lib/actions/invoices";
 import { linkInvoiceToChangeOrder } from "@/lib/actions/change-orders";
 import { moveInvoiceToLine } from "@/lib/actions/line-reassign";
+import { EditBillButton } from "@/components/invoices/edit-bill-button";
 import { InvoiceSplitDialog } from "./invoice-split-dialog";
 import type { Invoice } from "@/types/database";
 
@@ -41,6 +42,8 @@ interface ProjectInvoicesTabProps {
   budgetLines?: { id: string; description: string }[];
   /** Viewer is a bill-pay approver (canApproveBillPay) — shows Approve for Pay. */
   canApprovePay?: boolean;
+  /** Viewer can fix a bill's vendor, number, dates and amount. */
+  canEditBills?: boolean;
 }
 
 const STATUS_CONFIG = {
@@ -49,7 +52,7 @@ const STATUS_CONFIG = {
   paid: { label: "Paid", color: "bg-green-500/15 text-green-500 border-green-500/30", icon: CheckCircle2 },
 };
 
-export function ProjectInvoicesTab({ invoices: initialInvoices, projectId, projectName, changeOrders = [], budgetLines = [], canApprovePay = false }: ProjectInvoicesTabProps) {
+export function ProjectInvoicesTab({ invoices: initialInvoices, projectId, projectName, changeOrders = [], budgetLines = [], canApprovePay = false, canEditBills = false }: ProjectInvoicesTabProps) {
   const [invoices, setInvoices] = useState(initialInvoices);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [splitInvoiceId, setSplitInvoiceId] = useState<string | null>(null);
@@ -335,6 +338,12 @@ export function ProjectInvoicesTab({ invoices: initialInvoices, projectId, proje
                     >
                       <Split className="h-3 w-3 mr-1" /> Split
                     </Button>
+                    {canEditBills && (
+                      <EditBillButton
+                        bill={invoice}
+                        onSaved={(changes) => setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? { ...i, ...changes } : i)))}
+                      />
+                    )}
                     {invoice.attachment_storage_path && (
                       <Button
                         size="sm"

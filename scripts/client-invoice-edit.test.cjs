@@ -15,7 +15,7 @@ const client = {
 };
 const exportsObj={};
 const code=ts.transpileModule(fs.readFileSync('src/lib/actions/invoices.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-vm.runInNewContext(code,{exports:exportsObj,require:(id)=>id==='zod'?zod:id==='@/lib/supabase/server'?{createClient:async()=>client}:id==='next/cache'?{revalidatePath:(path)=>state.invalidations.push(path)}:{},Date,console});
+vm.runInNewContext(code,{exports:exportsObj,require:(id)=>id==='zod'?zod:id==='@/lib/supabase/server'?{createClient:async()=>client}:id==='next/cache'?{revalidatePath:(path)=>state.invalidations.push(path)}:id==='@/lib/auth/role-access'?{canManageClientBilling:(p)=>['owner','office_admin','precon_manager'].includes(p?.role)}:{},Date,console});
 const input={title:'Final invoice',terms:'Due on receipt',line_items:[{description:'Contract balance',amount:5174},{description:'Advance credit',amount:-648.58}]};
 async function run(patch={},payload=input,stamp='2026-10-01T00:00:00Z'){
  state={signedIn:true,role:'precon_manager',calls:[],invalidations:[],response:{data:{id:'invoice-4',amount:4525.42},error:null},...patch};

@@ -36,6 +36,8 @@ interface EstimatingHubProps {
   pricingFilesCount: number;
   bidPackageCount?: number;
   bidsAwaitingCount?: number;
+  /** The company cost book is Jorge-only; hide its tile for everyone else. */
+  showCostBook?: boolean;
 }
 
 interface TakeoffLineItem {
@@ -58,6 +60,7 @@ export function EstimatingHub({
   pricingFilesCount,
   bidPackageCount = 0,
   bidsAwaitingCount = 0,
+  showCostBook = true,
 }: EstimatingHubProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -323,6 +326,7 @@ export function EstimatingHub({
           </span>
         </NavigationTile>
 
+        {showCostBook && (
         <NavigationTile
           title="Cost Book"
           icon={Calculator}
@@ -336,6 +340,7 @@ export function EstimatingHub({
             Trade rates & unit costs
           </span>
         </NavigationTile>
+        )}
 
         <NavigationTile
           title="Scope of Work"

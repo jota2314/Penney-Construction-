@@ -3,10 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Header } from "@/components/layout/header";
 import { requireAuth } from "@/lib/auth/require-auth";
-import { canApproveBillPay } from "@/lib/auth/role-access";
+import { canApproveBillPay, canManageClientBilling, canSeeBoardMoney } from "@/lib/auth/role-access";
 import { createClient } from "@/lib/supabase/server";
 import { FileText, ExternalLink } from "lucide-react";
 import { MarkPaidButton } from "@/components/invoices/mark-paid-button";
+import { EditBillButton } from "@/components/invoices/edit-bill-button";
 import { ApprovePayButton } from "@/components/invoices/approve-pay-button";
 import { spendCategoryFor } from "@/lib/finance/spend-category";
 import { isPayApproved } from "@/lib/finance/pay-approval";
@@ -22,6 +23,9 @@ export async function BillWorkspace({ id, embedded = false, month = "", paymentB
   const user = await requireAuth();
   // Only bill-pay approvers get the Approve button; the action re-checks.
   const canApprove = canApproveBillPay(user.realProfile?.email ?? user.email);
+  // PMs open single bills from a job, so they go back to that job.
+  const isOffice = canSeeBoardMoney(user.profile?.role);
+  const canEdit = canManageClientBilling({ role: user.profile?.role, email: user.profile?.email });
 
 
   const supabase = await createClient();
@@ -34,7 +38,7 @@ export async function BillWorkspace({ id, embedded = false, month = "", paymentB
       pay_approval_status, pay_approved_at, approved_for_pay_at,
       attachment_storage_path, extracted_text, notes,
       project_id, estimate_line_item_id, quote_request_id, change_order_id,
-      quickbooks_id, source, split_group_id,
+      quickbooks_id, source, split_group_id, updated_at,
       pay_approver:profiles!invoices_pay_approved_by_fkey(full_name),
       tab_approver:profiles!invoices_approved_for_pay_by_fkey(full_name),
       projects(name, project_number, is_overhead),
@@ -208,7 +212,7 @@ export async function BillWorkspace({ id, embedded = false, month = "", paymentB
 
   return (
     <>
-      {!embedded && <Header title={inv.vendor_name || "Transaction"} backHref="/spent" />}
+      {!embedded && <Header title={inv.vendor_name || "Transaction"} backHref={isOffice ? "/spent" : inv.project_id ? `/projects/${inv.project_id}?tab=finances` : "/projects"} />}
       <div className="flex flex-col gap-4 p-4 sm:p-6 pb-24 sm:pb-8 max-w-4xl mx-auto w-full">
         {/* Hero */}
         <section>
@@ -246,9 +250,12 @@ export async function BillWorkspace({ id, embedded = false, month = "", paymentB
               </span>
             )}
           </div>
-          <h1 className="text-[26px] font-bold tracking-tight leading-tight">
-            {inv.vendor_name || "Unknown vendor"}
-          </h1>
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="text-[26px] font-bold tracking-tight leading-tight">
+              {inv.vendor_name || "Unknown vendor"}
+            </h1>
+            {canEdit && <EditBillButton bill={inv} />}
+          </div>
           <div className="text-[12px] text-muted-foreground mt-1">
             {inv.invoice_number ? `Inv ${inv.invoice_number} · ` : ""}
             {inv.invoice_date ? new Date(inv.invoice_date).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : "no date"}
@@ -277,7 +284,7 @@ export async function BillWorkspace({ id, embedded = false, month = "", paymentB
             {isUnpaid && !paymentBlocked && (
               <div className="ml-auto flex items-center gap-2">
                 {canApprove && !payApproved && <ApprovePayButton invoiceId={inv.id} groupIds={groupIds} />}
-                {(!embedded || payApproved) && <MarkPaidButton invoiceId={inv.id} groupIds={groupIds} />}
+                {canEdit && (!embedded || payApproved) && <MarkPaidButton invoiceId={inv.id} groupIds={groupIds} />}
               </div>
             )}
           </div>

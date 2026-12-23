@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { canManageClientBilling } from "@/lib/auth/role-access";
 import { financialRows } from "@/lib/crew/load-labor-ledger";
 import { canCreditSentInvoice, containsChangeOrderCredit, type CreditInvoice, type InvoiceCreditOption } from "@/lib/finance/client-invoice-credits";
 
@@ -13,8 +14,8 @@ export async function getInvoiceCreditOptions(invoiceId: string, projectId: stri
   const db = await createClient();
   const { data: { user } } = await db.auth.getUser();
   if (!user) return { error: "Not authenticated" };
-  const { data: profile } = await db.from("profiles").select("role").eq("id", user.id).single();
-  if (!profile || !["owner", "office_admin", "precon_manager"].includes(profile.role)) return { error: "You don't have access to credit client invoices." };
+  const { data: profile } = await db.from("profiles").select("role, email").eq("id", user.id).single();
+  if (!canManageClientBilling(profile)) return { error: "You don't have access to credit client invoices." };
   try {
     const { data: invoice, error } = await db.from("client_invoices").select("*").eq("id", invoiceId).eq("project_id", projectId).single();
     if (error || !invoice) return { error: "Invoice not found in this project." };
