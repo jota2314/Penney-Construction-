@@ -253,7 +253,7 @@ export const STARTER_CHOICES: StarterChoice[] = [
     options: [
       { id: "frost", label: "MSI Frost White", description: "Plain bright white.", level: 1, image: "counter-frost-white.jpg", url: "https://www.msisurfaces.com/quartz-countertops/frost-white-quartz/" },
       { id: "laza", label: "MSI Calacatta Laza", description: "Milky white with soft brown veins.", level: 2, image: "counter-calacatta-laza.jpg", url: "https://www.msisurfaces.com/quartz-countertops/calacatta-laza-quartz/" },
-      { id: "brittanicca", label: "Cambria Brittanicca", description: "Creamy white with bold grey veins. Made in the USA.", level: 3, image: "counter-brittanicca.jpg", url: "https://www.cambriausa.com/quartz-colors/brittanicca/" },
+      { id: "brittanicca", label: "Cambria Brittanicca", description: "Creamy white with bold grey veins.", level: 3, image: "counter-brittanicca.jpg", url: "https://www.cambriausa.com/quartz-colors/brittanicca/" },
     ],
   },
   {
