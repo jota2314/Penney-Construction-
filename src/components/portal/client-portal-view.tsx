@@ -19,14 +19,14 @@ import type {
 } from "@/lib/portal/types";
 import { portalFont } from "./portal-font";
 import { ScheduleTab } from "./schedule-tab";
-import { PreconPicks, PreconPicksHomeCard } from "./precon-picks";
+import { PreconPicks, Welcome } from "./precon-picks";
 import { isAnswered } from "@/lib/precon/picks";
 
 const CONTACT_EMAIL = "jbetancur@penneyconstructioninc.com";
 const CONTACT_PHONE = "978-621-4387";
 
-// Light, phone-first portal in the same palette as the client packages
-// (selection sheets, design presentations): warm paper, dark ink, terracotta.
+// Light, phone-first portal in the colors of the
+// Penney logo: charcoal, nail grey, and its orange kept for what needs a look.
 // Content is visible immediately — no reveal-on-scroll or fade-in effects.
 const STATUS: Record<SelectionItemStatus, { label: string; color: string }> = {
   selected: { label: "Selected", color: "#2F6B4F" },
@@ -156,6 +156,19 @@ export function ClientPortalView({ data, token, onReload }: ClientPortalViewProp
     window.addEventListener("hashchange", fromHash);
     return () => window.removeEventListener("hashchange", fromHash);
   }, []);
+  // The question on screen. It gets its own history entry, so the phone's back
+  // button closes it instead of leaving the portal.
+  const [question, setQuestion] = useState<string | null>(null);
+  useEffect(() => {
+    const onPop = () => setQuestion(null);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  function openQuestion(id: string | null) {
+    if (id && !question) { try { history.pushState({ question: true }, ""); } catch { /* ignore */ } }
+    if (!id && question && history.state?.question) { history.back(); return; }
+    setQuestion(id);
+  }
   function go(t: Tab) {
     setTab(t);
     try { history.replaceState(null, "", `#${t}`); } catch { /* ignore */ }
@@ -189,18 +202,24 @@ export function ClientPortalView({ data, token, onReload }: ClientPortalViewProp
   const openPicks = data.picks_submitted_at ? 0 : livePicks.filter((p) => !isAnswered(p)).length;
   const picksWaiting = livePicks.length > 0 && !data.picks_submitted_at;
   // Nothing to show in these until there's a contract.
+  const welcome = tab === "home" && data.pre_contract;
+  // Choices are shown as a picture board, so everything above them is as wide.
+  const width = tab === "selections" && data.picks.length > 0 ? "max-w-5xl" : "max-w-2xl";
   const tabs = data.pre_contract ? TABS.filter(([k]) => k === "home" || k === "selections" || k === "documents") : TABS;
 
   return (
     <div className={`pc-portal ${portalFont.className} min-h-screen`}>
       <style>{`
-        .pc-portal { --paper:#F7F5F1; --card:#FFFFFF; --ink:#252D2B; --muted:#606B65; --line:#E4E0D8; --accent:#C66638; --accent-dark:#9E4E28; background:var(--paper); color:var(--ink); -webkit-text-size-adjust:100%; }
-        .pc-portal .card { background:var(--card); border:1px solid var(--line); border-radius:16px; }
-        .pc-portal .label { font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
-        .pc-portal .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:0 18px; border-radius:12px; font-weight:700; font-size:15px; }
-        .pc-portal .btn-primary { background:var(--accent); color:#fff; }
-        .pc-portal .btn-primary:active { background:var(--accent-dark); }
-        .pc-portal .btn-ghost { background:#fff; color:var(--ink); border:1px solid var(--line); }
+        .pc-portal { --paper:#EEF1F2; --card:#FFFFFF; --ink:#2B2F31; --muted:#596367; --line:#DBE0E2; --accent:#C84A00; --accent-dark:#A63D00; background:var(--paper); color:var(--ink); -webkit-text-size-adjust:100%; }
+        .pc-portal .card { background:var(--card); border-radius:6px; }
+        .pc-portal .font-extrabold { font-weight:600; letter-spacing:-.018em; }
+        .pc-portal .font-bold { font-weight:600; }
+        .pc-portal .label { font-size:15px; font-weight:600; color:var(--muted); }
+        .pc-portal .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:48px; padding-inline:20px; border-radius:4px; font-weight:600; font-size:16px; }
+        .pc-portal .btn-primary { background:var(--ink); color:#fff; }
+        .pc-portal .btn-primary:hover { background:#16191A; }
+        .pc-portal .btn-ghost { background:#fff; color:var(--ink); border:1px solid #AEB6B9; }
+        .pc-portal :is(button,a,textarea):focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
         .pc-portal .tabs::-webkit-scrollbar { display:none; }
         .pc-portal .clamp3 { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
       `}</style>
@@ -208,53 +227,47 @@ export function ClientPortalView({ data, token, onReload }: ClientPortalViewProp
       {preview && <PreviewBanner data={data} />}
 
       {/* ---------------- HEADER ---------------- */}
-      <div className="h-1 bg-[var(--accent)]" />
-      <header className="bg-[var(--ink)] text-white">
-        <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
-          <span className="flex h-11 w-[68px] shrink-0 items-center justify-center rounded-lg bg-white px-1.5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo-email.jpg" alt="Penney Construction" className="max-h-9 w-auto" />
-          </span>
-          <div className="min-w-0">
-            <p className="text-[13px] font-semibold text-white/70">Penney Construction</p>
-            <p className="text-[15px] font-bold leading-tight">Your project portal</p>
-          </div>
+      <header className={`bg-white ${welcome ? "lg:hidden" : ""}`}>
+        <div className={`mx-auto flex items-center justify-between gap-4 px-5 py-3 ${welcome ? "" : width}`}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-email.jpg" alt="Penney Construction" className="h-14 w-auto" />
+          <a href={mailto} className="flex min-h-[44px] items-center text-[15px] font-semibold">Email us</a>
         </div>
       </header>
 
-      <section className="mx-auto max-w-2xl px-4 pb-5 pt-6">
-        <h1 className="text-[26px] font-extrabold leading-[1.1] tracking-[-0.01em]">{data.project.name}</h1>
-        <p className="mt-1.5 text-[15px] text-[var(--muted)]">{data.project.address || data.project.project_number}</p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-[var(--ink)] px-3 py-1 text-[13px] font-bold text-white">{statusWord}</span>
-          {data.client_name && <span className="text-[14px] text-[var(--muted)]">for {data.client_name}</span>}
-        </div>
-        {total > 0 && (
-          <div className="mt-4">
-            <div className="mb-1.5 flex items-baseline justify-between text-[14px]">
-              <span className="font-semibold">{current ? current.name : pct === 100 ? "Complete" : "Schedule"}</span>
-              <span className="font-bold">{pct}% verified</span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-[var(--line)]">
-              <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
-            </div>
-            {pendingClientReports > 0 && <p className="mt-1 text-[13px] text-[var(--muted)]">{pendingClientReports} completion report{pendingClientReports === 1 ? "" : "s"} awaiting team verification</p>}
+      {welcome ? <Welcome data={data} onOpen={(id) => { go("selections"); if (!data.picks_submitted_at) openQuestion(id ?? "next"); }} /> : (
+        <section className="bg-white">
+          <div className={`mx-auto ${width} px-5 pb-6 pt-3`}>
+            <h1 className="text-[32px] font-medium leading-[1.06] tracking-[-0.03em] sm:text-[40px]">{data.project.name}</h1>
+            <p className="mt-2 text-[16px] text-[var(--muted)]">{data.project.address || data.project.project_number}</p>
+            {!data.pre_contract && <p className="mt-3 text-[16px] font-semibold">{statusWord}{data.client_name ? <span className="font-normal text-[var(--muted)]"> for {data.client_name}</span> : null}</p>}
+            {total > 0 && (
+              <div className="mt-4">
+                <div className="mb-1.5 flex items-baseline justify-between text-[15px] font-semibold">
+                  <span>{current ? current.name : pct === 100 ? "Complete" : "Schedule"}</span>
+                  <span>{pct}% verified</span>
+                </div>
+                <div className="h-1 overflow-hidden bg-[var(--line)]"><div className="h-full bg-[var(--accent)]" style={{ width: `${pct}%` }} /></div>
+                {pendingClientReports > 0 && <p className="mt-1 text-[13px] text-[var(--muted)]">{pendingClientReports} completion report{pendingClientReports === 1 ? "" : "s"} awaiting team verification</p>}
+              </div>
+            )}
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* ---------------- TABS ---------------- */}
-      <nav className="sticky top-0 z-20 border-y border-[var(--line)] bg-[var(--paper)]/95 backdrop-blur">
-        <div className="tabs mx-auto flex max-w-2xl gap-1.5 overflow-x-auto px-3 py-2" style={{ scrollbarWidth: "none" }}>
+      <nav className="sticky top-0 z-20 border-b border-[var(--line)] bg-white">
+        <div className={`tabs mx-auto flex ${width} gap-6 overflow-x-auto px-5`} style={{ scrollbarWidth: "none" }}>
           {tabs.map(([key, label]) => {
             const badge = key === "home" ? data.needed.length + (picksWaiting ? 1 : 0) : key === "selections" ? pendingDecisions + openPicks : 0;
             const active = tab === key;
             return (
               <button key={key} onClick={() => go(key)}
-                className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-4 text-[15px] font-bold ${active ? "bg-[var(--ink)] text-white" : "text-[var(--muted)]"}`}>
+                aria-current={active ? "page" : undefined}
+                className={`flex min-h-[52px] shrink-0 items-center gap-1.5 border-b-2 text-[16px] font-semibold ${active ? "border-[var(--ink)]" : "border-transparent text-[var(--muted)]"}`}>
                 {label}
                 {badge > 0 && (
-                  <span className={`flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[12px] ${active ? "bg-white text-[var(--ink)]" : "bg-[var(--accent)] text-white"}`}>{badge}</span>
+                  <span className={`flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[12px] bg-[var(--accent)] text-white`}>{badge}</span>
                 )}
               </button>
             );
@@ -262,12 +275,12 @@ export function ClientPortalView({ data, token, onReload }: ClientPortalViewProp
         </div>
       </nav>
 
-      <main className="mx-auto max-w-2xl space-y-4 px-4 py-5">
-        {tab === "home" && <HomeTab data={data} schedule={clientSchedule} go={go} hideAmounts={hideAmounts} upcoming={activity.upcoming.slice(0, 3)} today={today} />}
+      <main className={`mx-auto px-5 ${tab === "selections" && data.picks.length > 0 ? "max-w-5xl space-y-10 py-7 lg:py-12" : "max-w-2xl space-y-4 py-5"}`}>
+        {tab === "home" && (!data.pre_contract || data.needed.length > 0) && <HomeTab data={data} schedule={clientSchedule} go={go} hideAmounts={hideAmounts} upcoming={activity.upcoming.slice(0, 3)} today={today} />}
         {tab === "schedule" && <ScheduleTab phases={clientSchedule} action={action} />}
         {tab === "selections" && (
           <>
-            <PreconPicks picks={data.picks} submittedAt={data.picks_submitted_at} token={preview ? undefined : token} preview={preview} mailto={mailto} onReload={onReload} />
+            <PreconPicks picks={data.picks} submittedAt={data.picks_submitted_at} token={preview ? undefined : token} preview={preview} mailto={mailto} open={question} onOpen={openQuestion} onReload={onReload} />
             {(data.picks.length === 0 || data.selection_sheet || data.selections.length > 0) && (
               <SelectionsTab data={data} decisions={preview ? data.selections : visibleDecisions} token={token} onReload={onReload} action={action} />
             )}
@@ -326,10 +339,9 @@ function HomeTab({ data, schedule, go, upcoming, today, hideAmounts }: { data: P
   const showToday = !!t && (t.live_count > 0 || t.tasks.length > 0 || (t.tomorrow?.tasks.length ?? 0) > 0);
   return (
     <>
-      {data.design_cover && <DesignHero cover={data.design_cover} />}
-      {data.picks.length > 0 && <PreconPicksHomeCard picks={data.picks} submittedAt={data.picks_submitted_at} onOpen={() => go("selections")} />}
+      {data.design_cover && !data.pre_contract && <DesignHero cover={data.design_cover} />}
 
-      {data.needed.length === 0 ? data.picks.length > 0 && !data.picks_submitted_at ? null : (
+      {data.needed.length === 0 ? (
         <section className="card flex items-center gap-3 p-4">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EEF5F0] text-[#2F6B4F]">
             <Check className="h-5 w-5" strokeWidth={3} aria-hidden />
@@ -446,8 +458,7 @@ function DesignHero({ cover }: { cover: PortalDesignCover }) {
       <div className="flex flex-col justify-between gap-4 bg-[var(--ink)] p-4 text-white sm:order-1 sm:p-5">
         <div>
           {cover.staged && <p className="mb-2"><Draft /></p>}
-          <p className="text-[12px] font-bold uppercase tracking-[.08em] text-[#E39A72]">Your design</p>
-          <h2 className="mt-1 text-[21px] font-extrabold leading-tight">{cover.title}</h2>
+          <h2 className=" text-[21px] font-extrabold leading-tight">{cover.title}</h2>
           {cover.subtitle && <p className="mt-1 text-[14px] text-white/75">{cover.subtitle}</p>}
           <p className="mt-2 text-[13px] leading-snug text-white/65">Design illustration. The finishes you choose are tracked in Selections.</p>
         </div>
@@ -468,7 +479,7 @@ function DateTile({ date, week, active }: { date: string | null; week: boolean; 
     <span className={`flex h-[52px] w-[50px] shrink-0 flex-col items-center justify-center rounded-xl border ${active ? "border-[var(--accent)] bg-[var(--accent)] text-white" : "border-[var(--line)] bg-[var(--paper)]"}`}>
       {d ? (
         <>
-          <span className={`text-[11px] font-bold uppercase leading-none tracking-[.06em] ${active ? "text-white/85" : "text-[var(--accent-dark)]"}`}>
+          <span className={`text-[12px] font-bold leading-none ${active ? "text-white/85" : "text-[var(--accent-dark)]"}`}>
             {d.toLocaleDateString("en-US", { month: "short" })}
           </span>
           <span className="mt-0.5 text-[20px] font-extrabold leading-none">{d.getDate()}</span>

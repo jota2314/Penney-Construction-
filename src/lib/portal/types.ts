@@ -5,6 +5,10 @@ export interface SelectionOption {
   id: string; label: string; description?: string; image_url?: string; price_delta?: number;
   /** Cost next to the other options of the same choice: 1 lowest, 3 highest. */
   level?: 1 | 2 | 3;
+  /** The maker's own page for this product. */
+  url?: string;
+  /** A second pick inside this option, such as its color. Never required. */
+  variant?: { name: string; values: string[] };
   /** A picture the office uploaded; the loader turns it into image_url. */
   image_bucket?: string; image_path?: string;
 }

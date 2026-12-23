@@ -1,82 +1,125 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, HelpCircle, Maximize2, MessageSquare, Pencil } from "lucide-react";
-import type { PortalDecision, SelectionOption } from "@/lib/portal/types";
-import { answeredCount, bySection, isAnswered } from "@/lib/precon/picks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, ExternalLink, Maximize2 } from "lucide-react";
+import type { PortalData, PortalDecision, SelectionOption } from "@/lib/portal/types";
+import { answeredCount, bySection, isAnswered, pickedVariant } from "@/lib/precon/picks";
 
-// Pre-construction picks: the client goes room by room choosing from pictures,
-// then sends everything at once. We price the job from what they chose, so no
-// dollar amounts appear here, only how options compare ($ to $$$).
+// Pre-construction choices. A client is welcomed with their own house, answers
+// one question per screen, looks everything over, then sends it. We price the
+// job from the answers, so no dollar amounts appear, only how options compare.
 
-const GREEN = "#2F6B4F";
-const anchor = (id: string) => `pick-${id}`;
+const visible = (picks: PortalDecision[]) => picks.filter((p) => p.client_visible !== false);
+const ordered = (picks: PortalDecision[]) => bySection(picks).flatMap((s) => s.rows);
+const fmtSent = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "America/New_York" });
+const answerText = (p: PortalDecision) =>
+  p.status === "selected" ? p.selected_value || "Chosen" : p.help_requested_at ? "We'll recommend one" : "Not answered yet";
+const chosenOption = (p: PortalDecision) => p.options.find((o) => o.id === p.selected_option_id);
 
 function LevelMark({ level }: { level: number }) {
   return (
-    <span className="text-[13px] font-extrabold tracking-[.04em]" aria-label={`Cost level ${level} of 3`}>
-      {[1, 2, 3].map((n) => <span key={n} aria-hidden style={{ opacity: n <= level ? 1 : 0.22 }}>$</span>)}
+    <span className="text-[14px] font-semibold tracking-[.06em]" role="img" aria-label={`Cost level ${level} of 3`}>
+      {[1, 2, 3].map((n) => <span key={n} aria-hidden className={n <= level ? "" : "opacity-20"}>$</span>)}
     </span>
   );
 }
 
-function Progress({ done, total }: { done: number; total: number }) {
+function Mark({ className = "" }: { className?: string }) {
   return (
-    <span className="block h-2 overflow-hidden rounded-full bg-[var(--line)]">
-      <span className="block h-full rounded-full" style={{ width: `${total ? (done / total) * 100 : 0}%`, background: GREEN }} />
+    <span className={`flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent)] text-white ${className}`}>
+      <Check className="h-4 w-4" strokeWidth={3} aria-hidden />
     </span>
   );
 }
 
-const fmtSent = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "America/New_York" });
-
-const answerText = (p: PortalDecision) =>
-  p.status === "selected" ? p.selected_value || "Chosen" : p.help_requested_at ? "Help me choose" : "Not chosen yet";
-
-const visible = (picks: PortalDecision[]) => picks.filter((p) => p.client_visible !== false);
-
-/** Home: the first thing a pre-construction client sees. */
-export function PreconPicksHomeCard({ picks, submittedAt, onOpen }: { picks: PortalDecision[]; submittedAt: string | null; onOpen: () => void }) {
+// ─────────────────────────────── Welcome
+/** The first screen of a job that isn't under contract yet: their house and a hello. */
+export function Welcome({ data, onOpen }: { data: PortalData; onOpen: (id?: string) => void }) {
+  const { picks, picks_submitted_at: sent, design_cover: cover } = data;
   const done = answeredCount(picks);
-  const draft = visible(picks).length === 0;
-  // One picture from each room before a second from any, so the strip shows a mix.
-  const mixed = bySection(picks).flatMap((s) => s.rows.map((p, i) => ({ p, i }))).sort((a, b) => a.i - b.i).map((x) => x.p);
-  const images = mixed.flatMap((p) => {
-    const o = p.options.find((x) => x.id === p.selected_option_id) ?? p.options.find((x) => x.image_url);
-    return o?.image_url ? [{ id: p.id, src: o.image_url, alt: `${p.category}: ${o.label}` }] : [];
-  }).slice(0, 6);
+  const place = data.project.address.split(",")[0].trim() || data.project.name;
+  const name = data.client_name?.trim() ?? "";
+  const hello = /&|\band\b/i.test(name) ? name : name.split(/\s+/)[0];
+  const sections = bySection(picks);
+  const step = sent ? 1 : 0;
+  const steps = [
+    ["You choose", "How the house runs, and what goes in it."],
+    ["We price it", "Built from your answers and your drawings."],
+    ["You read the proposal", "Every part of the job in writing."],
+    ["We build it", "The schedule, photos and documents live here."],
+  ];
   return (
-    <button onClick={onOpen} className="card block w-full overflow-hidden text-left">
-      {images.length >= 3 && (
-        <span className="grid grid-cols-3 gap-0.5">
-          {images.slice(0, images.length >= 6 ? 6 : 3).map((i) => (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img key={i.id} src={i.src} alt={i.alt} className="aspect-[3/2] w-full object-cover" />
-          ))}
-        </span>
+    <>
+      <section className="grid lg:min-h-[86svh] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <div className="relative h-[42svh] min-h-[260px] bg-[var(--line)] lg:order-2 lg:h-auto">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={cover?.image_url ?? "/precon-options/welcome.jpg"} alt={cover ? `Architect's rendering of ${place}` : "A New England home at dusk"} className="absolute inset-0 h-full w-full object-cover" />
+        </div>
+        <div className="flex flex-col justify-between gap-8 bg-white px-6 pb-9 pt-6 sm:px-10 lg:px-14 lg:pb-14 lg:pt-10">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-email.jpg" alt="Penney Construction" className="hidden h-24 w-auto self-start lg:block" />
+          <div>
+            <h1 className="max-w-[11ch] text-[clamp(38px,5.2vw,72px)] font-medium leading-[1.02] tracking-[-0.035em]">Welcome to Penney Construction</h1>
+            <p className="mt-5 max-w-[42ch] text-[17px] leading-relaxed text-[var(--muted)] lg:text-[19px]">
+              {hello ? `${hello}, this` : "This"} is where we plan {place} together.{" "}
+              {picks.length === 0 ? "Your choices will be here soon."
+                : sent ? `We have your answers from ${fmtSent(sent)}, and we're pricing the job from them.`
+                  : "Tell us how the house should run and what should go in it, and we'll price it from your answers."}
+            </p>
+            {picks.length > 0 && (
+              <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
+                <button onClick={() => onOpen()} className="btn btn-primary min-h-[56px] px-8 text-[17px]">{sent ? "See your answers" : done === 0 ? "Let's start" : "Keep going"}</button>
+                {!sent && <span className="text-[15px] text-[var(--muted)]">{done === 0 ? `${picks.length} questions. Stop anytime, your answers save.` : `${done} of ${picks.length} answered`}</span>}
+              </div>
+            )}
+          </div>
+          <span className="hidden lg:block" />
+        </div>
+      </section>
+
+      <section className="bg-[var(--ink)] text-white">
+        <div className="mx-auto max-w-6xl px-6 py-12 sm:px-10 lg:py-16">
+          <h2 className="text-[26px] font-medium tracking-[-0.02em] lg:text-[34px]">How we work together</h2>
+          <ol className="mt-7 grid gap-6 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
+            {steps.map(([title, body], i) => (
+              <li key={title} aria-current={i === step ? "step" : undefined} className={`border-t-2 pt-4 ${i === step ? "border-[#FF6200]" : "border-white/25"}`}>
+                <p className="text-[18px] font-semibold">{i + 1}. {title}</p>
+                <p className="mt-1 text-[15px] leading-relaxed text-white/75">{body}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      {picks.length > 0 && (
+        <section className="mx-auto max-w-6xl px-6 py-12 sm:px-10 lg:py-16">
+          <h2 className="text-[26px] font-medium tracking-[-0.02em] lg:text-[34px]">What we&apos;ll go through</h2>
+          <ul className="mt-6 grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3 lg:gap-y-8">
+            {sections.map((s) => {
+              const n = answeredCount(s.rows);
+              const img = s.rows.flatMap((p) => [chosenOption(p), ...p.options]).find((o) => o?.image_url)?.image_url;
+              return (
+                <li key={s.name} className="border-b border-[var(--line)] sm:border-0">
+                  <button onClick={() => onOpen((s.rows.find((p) => !isAnswered(p)) ?? s.rows[0]).id)} className="flex w-full items-center gap-4 py-4 text-left sm:block">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {img && <img src={img} alt="" loading="lazy" className="h-20 w-28 shrink-0 rounded-[4px] object-cover sm:aspect-[3/2] sm:h-auto sm:w-full" />}
+                    <span className="block sm:mt-3">
+                      <span className="flex items-center gap-2 text-[19px] font-semibold">{s.name}{n === s.rows.length && <Mark className="h-5 w-5" />}</span>
+                      <span className="mt-0.5 block text-[15px] leading-snug text-[var(--muted)]">{s.rows.slice(0, 3).map((p) => p.category.replace(/\?$/, "")).join(", ")}{s.rows.length > 3 ? ` and ${s.rows.length - 3} more` : ""}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
-      <span className="block p-4">
-        {draft && <span className="mb-2 inline-block rounded-md bg-[#7A2E12] px-2 py-0.5 text-[12px] font-bold text-white">Draft · not visible to client</span>}
-        <span className="label block">Your selections</span>
-        <span className="mt-1 block text-[21px] font-extrabold leading-tight">
-          {submittedAt ? "We have your selections" : done === 0 ? "Pick your finishes" : "Keep choosing"}
-        </span>
-        <span className="mt-1 block text-[15px] leading-snug text-[var(--muted)]">
-          {submittedAt ? `Sent ${fmtSent(submittedAt)}. We're using them to price your project.` : "Choose from pictures. We price your project from what you pick."}
-        </span>
-        {!submittedAt && (
-          <>
-            <span className="mt-3 block"><Progress done={done} total={picks.length} /></span>
-            <span className="mt-1.5 block text-[14px] font-semibold">{done} of {picks.length} chosen</span>
-          </>
-        )}
-        <span className={`btn mt-3 w-full ${submittedAt ? "btn-ghost" : "btn-primary"}`}>{submittedAt ? "See what you picked" : done === 0 ? "Start choosing" : "Continue"}</span>
-      </span>
-    </button>
+    </>
   );
 }
 
+// ─────────────────────────────── The choices
 interface PicksProps {
   picks: PortalDecision[];
   submittedAt: string | null;
@@ -84,22 +127,25 @@ interface PicksProps {
   token?: string;
   preview: boolean;
   mailto: string;
+  /** The question open on screen: an id, "next" for the first open one, or null for the review. */
+  open: string | null;
+  onOpen: (id: string | null) => void;
   onReload?: () => void;
 }
+type Post = (body: Record<string, unknown>, key: string, optimistic?: { id: string; patch: Partial<PortalDecision> }) => Promise<boolean>;
 
-export function PreconPicks({ picks, submittedAt, token, preview, mailto, onReload }: PicksProps) {
+export function PreconPicks({ picks, submittedAt, token, preview, mailto, open, onOpen, onReload }: PicksProps) {
   // A tap shows right away; the reload that follows confirms it.
   const [local, setLocal] = useState<Record<string, Partial<PortalDecision>>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [zoom, setZoom] = useState<SelectionOption | null>(null);
   const [confirming, setConfirming] = useState(false);
 
-  const rows = useMemo(() => picks.map((p) => ({ ...p, ...local[p.id] })), [picks, local]);
+  const rows = useMemo(() => ordered(picks.map((p) => ({ ...p, ...local[p.id] }))), [picks, local]);
   const sections = useMemo(() => bySection(rows), [rows]);
   if (rows.length === 0) return null;
 
-  async function post(body: Record<string, unknown>, key: string, optimistic?: { id: string; patch: Partial<PortalDecision> }) {
+  const post: Post = async (body, key, optimistic) => {
     if (!token || busy) return false;
     setBusy(key);
     setError(null);
@@ -110,9 +156,9 @@ export function PreconPicks({ picks, submittedAt, token, preview, mailto, onRelo
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, ...body }),
       });
       const d = await res.json();
-      if (!d.success) message = d.error || "Could not save. Please try again.";
+      if (!d.success) message = d.error || "That didn't save. Try again.";
     } catch {
-      message = "Could not save. Check your connection and try again.";
+      message = "That didn't save. Check your connection and try again.";
     }
     setBusy(null);
     if (message) {
@@ -121,122 +167,140 @@ export function PreconPicks({ picks, submittedAt, token, preview, mailto, onRelo
     }
     onReload?.();
     return !message;
-  }
+  };
 
   const done = answeredCount(rows);
-  const next = sections.flatMap((s) => s.rows).find((p) => !isAnswered(p));
-  const draftCount = rows.length - visible(rows).length;
-  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-
-  if (submittedAt) {
-    return (
-      <>
-        <section className="card p-4">
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EEF5F0]" style={{ color: GREEN }}><Check className="h-5 w-5" strokeWidth={3} aria-hidden /></span>
-            <div>
-              <h2 className="text-[20px] font-extrabold leading-tight">We have your selections</h2>
-              <p className="text-[14px] text-[var(--muted)]">Sent {fmtSent(submittedAt)}. We&apos;re pricing your project from these.</p>
-            </div>
-          </div>
-        </section>
-        <Summary sections={sections} />
-        <p className="text-center text-[14px] text-[var(--muted)]">Want to change one? <a href={mailto} className="font-bold text-[var(--accent-dark)] underline">Email us</a> and we&apos;ll open them back up.</p>
-      </>
-    );
-  }
+  const left = rows.length - done;
+  const drafts = rows.length - visible(rows).length;
+  const current = submittedAt || !open ? undefined : rows.find((p) => p.id === open) ?? rows.find((p) => !isAnswered(p)) ?? rows[0];
 
   return (
     <>
-      <section className="card p-4">
-        {preview && draftCount > 0 && <p className="mb-2"><span className="inline-block rounded-md bg-[#7A2E12] px-2 py-0.5 text-[12px] font-bold text-white">{draftCount} draft · not visible to client</span></p>}
-        <h2 className="text-[22px] font-extrabold leading-tight">Pick your finishes</h2>
-        <p className="mt-1.5 text-[15px] leading-relaxed text-[var(--muted)]">
-          Tap the one you like. Your choices save as you go, so you can stop and come back. When you&apos;re done, send them to us and we&apos;ll price your project from what you picked.
+      <div className="pb-2 pt-3">
+        {preview && drafts > 0 && <p className="mb-3"><span className="inline-block rounded-[4px] bg-[#7A2E12] px-2 py-0.5 text-[12px] font-semibold text-white">{drafts} draft, not visible to client</span></p>}
+        <h2 className="text-[34px] font-medium leading-[1.08] tracking-[-0.03em]">{submittedAt ? "We have your answers" : left === 0 ? "Look it over" : "Your choices"}</h2>
+        <p className="mt-2 max-w-[56ch] text-[16px] leading-relaxed text-[var(--muted)]">
+          {submittedAt ? <>Sent {fmtSent(submittedAt)}. We&apos;re pricing your project from these. To change one, <a href={mailto} className="font-semibold text-[var(--ink)] underline underline-offset-4">email us</a> and we&apos;ll open them back up.</>
+            : left === 0 ? "This is everything we'll price. Change anything you like, then send it to us."
+              : `${done} of ${rows.length} answered. Your answers save as you go.`}
         </p>
-        <div className="mt-3"><Progress done={done} total={rows.length} /></div>
-        <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-4 text-[14px]">
-          <span className="font-semibold">{done} of {rows.length} chosen</span>
-          <span className="text-[var(--muted)]"><b className="text-[var(--ink)]">$ to $$$</b> compares cost within each choice</span>
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {sections.map((s) => {
-            const n = answeredCount(s.rows);
-            const all = n === s.rows.length;
-            return (
-              <button key={s.name} onClick={() => scrollTo(anchor(s.name))}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-white px-3.5 text-[14px] font-bold">
-                {all && <Check className="h-4 w-4" strokeWidth={3} style={{ color: GREEN }} aria-hidden />}
-                {s.name} <span className="font-semibold text-[var(--muted)]">{n}/{s.rows.length}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+        {!submittedAt && left > 0 && <button onClick={() => onOpen("next")} className="btn btn-primary mt-5 min-h-[52px] px-7">{done === 0 ? "Let's start" : "Keep going"}</button>}
+      </div>
 
       {sections.map((s) => (
-        <section key={s.name} id={anchor(s.name)} className="scroll-mt-16 space-y-3">
-          <h3 className="px-1 pt-2 text-[20px] font-extrabold">{s.name}</h3>
-          {s.rows.map((p) => (
-            <ChoiceCard key={p.id} pick={p} enabled={!!token} busy={busy} onZoom={setZoom} post={post} />
-          ))}
+        <section key={s.name}>
+          <h3 className="border-b border-[var(--ink)] pb-2 text-[20px] font-semibold tracking-[-0.01em]">{s.name}</h3>
+          <ReviewRows rows={s.rows} onOpen={submittedAt ? undefined : onOpen} />
         </section>
       ))}
 
-      <p className="px-1 text-[13px] leading-relaxed text-[var(--muted)]">Pictures show the type, not the exact product. We settle brands and colors with you before anything is ordered.</p>
-
-      {next ? (
-        <button onClick={() => scrollTo(anchor(next.id))} className="card flex w-full items-center justify-between gap-3 p-4 text-left">
-          <span>
-            <span className="block text-[14px] text-[var(--muted)]">{rows.length - done} left to choose</span>
-            <span className="block text-[17px] font-extrabold">Next: {next.category}</span>
-          </span>
-          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--accent-dark)]" strokeWidth={2.5} aria-hidden />
-        </button>
-      ) : (
-        <>
-          <h3 className="px-1 pt-2 text-[20px] font-extrabold">Look it over</h3>
-          <Summary sections={sections} onEdit={(id) => scrollTo(anchor(id))} />
-          <section className="card border-2 p-4" style={{ borderColor: GREEN }}>
-            <p className="text-[18px] font-extrabold">{confirming ? "Send these to Penney Construction?" : "All chosen"}</p>
-            <p className="mt-1 text-[15px] leading-snug text-[var(--muted)]">Once you send them, we start pricing. You can still change your mind by emailing us.</p>
+      {!submittedAt && left === 0 && (
+        <section className="bg-[var(--ink)] p-6 text-white sm:p-8">
+          <p className="text-[24px] font-medium tracking-[-0.02em]">{confirming ? "Send these to Penney Construction?" : "That's everything"}</p>
+          <p className="mt-1.5 text-[16px] leading-relaxed text-white/75">We start pricing once you send them. You can still change your mind by emailing us.</p>
+          <div className="mt-5 flex flex-wrap gap-3">
             {confirming ? (
-              <div className="mt-3 flex gap-2">
+              <>
                 <button disabled={!token || !!busy} onClick={async () => { if (await post({ action: "submit" }, "submit")) window.scrollTo({ top: 0 }); setConfirming(false); }}
-                  className="btn btn-primary flex-1 disabled:opacity-50">{busy === "submit" ? "Sending…" : "Yes, send them"}</button>
-                <button onClick={() => setConfirming(false)} className="btn btn-ghost">Not yet</button>
-              </div>
-            ) : (
-              <button disabled={!token} onClick={() => setConfirming(true)} className="btn btn-primary mt-3 w-full disabled:opacity-50">Send my selections</button>
-            )}
-          </section>
-        </>
+                  className="btn min-h-[52px] bg-white px-7 text-[var(--ink)] disabled:opacity-50">{busy === "submit" ? "Sending…" : "Yes, send them"}</button>
+                <button onClick={() => setConfirming(false)} className="btn min-h-[52px] px-5 text-white">Not yet</button>
+              </>
+            ) : <button disabled={!token} onClick={() => setConfirming(true)} className="btn min-h-[52px] bg-white px-7 text-[var(--ink)] disabled:opacity-50">Send my answers</button>}
+          </div>
+        </section>
       )}
 
+      {current && <Question key={current.id} pick={current} rows={rows} sections={sections} enabled={!!token} busy={busy} post={post} onOpen={onOpen} />}
       {error && (
-        <div role="alert" className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl bg-[#7A2E12] p-3 text-[15px] font-semibold text-white">
+        <div role="alert" className="fixed inset-x-4 bottom-24 z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-[6px] bg-[#7A2E12] p-3 text-[15px] font-semibold text-white">
           {error}
-          <button onClick={() => setError(null)} className="min-h-[40px] shrink-0 px-2 font-bold underline">OK</button>
+          <button onClick={() => setError(null)} className="min-h-[44px] shrink-0 px-2 underline">OK</button>
         </div>
       )}
-      {zoom && <Zoom option={zoom} onClose={() => setZoom(null)} />}
     </>
   );
 }
 
-type Post = (body: Record<string, unknown>, key: string, optimistic?: { id: string; patch: Partial<PortalDecision> }) => Promise<boolean>;
+/** What they chose, as pictures. Answers without one, and open questions, follow as lines. */
+function ReviewRows({ rows, onOpen }: { rows: PortalDecision[]; onOpen?: (id: string) => void }) {
+  const tiles = rows.filter((p) => p.status === "selected" && chosenOption(p)?.image_url);
+  const lines = rows.filter((p) => !tiles.includes(p));
+  const words = (p: PortalDecision) => (
+    <>
+      <span className="block text-[14px] text-[var(--muted)]">{p.category}</span>
+      <span className={`block whitespace-pre-line text-[17px] leading-snug ${isAnswered(p) ? "font-semibold" : "text-[var(--muted)]"}`}>{answerText(p)}</span>
+      {p.client_note && <span className="mt-0.5 block whitespace-pre-line text-[14px] text-[var(--muted)]">{p.client_note}</span>}
+    </>
+  );
+  const action = "shrink-0 text-[14px] font-semibold underline underline-offset-4";
+  return (
+    <>
+      {tiles.length > 0 && (
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-6 pt-5 lg:grid-cols-3 lg:gap-x-6">
+          {tiles.map((p) => {
+            const body = (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={chosenOption(p)!.image_url} alt="" loading="lazy" className="aspect-[3/2] w-full object-cover" />
+                <span className="mt-2.5 block">{words(p)}</span>
+                {onOpen && <span className={`mt-1 inline-block ${action}`}>Change</span>}
+              </>
+            );
+            return <li key={p.id}>{onOpen ? <button onClick={() => onOpen(p.id)} className="block w-full text-left">{body}</button> : body}</li>;
+          })}
+        </ul>
+      )}
+      {lines.length > 0 && (
+        <ul className={`divide-y divide-[var(--line)] ${tiles.length > 0 ? "mt-4 border-t border-[var(--line)]" : ""}`}>
+          {lines.map((p) => (
+            <li key={p.id}>
+              {onOpen ? (
+                <button onClick={() => onOpen(p.id)} className="flex min-h-[64px] w-full items-center justify-between gap-4 py-3 text-left">
+                  <span className="min-w-0">{words(p)}</span><span className={action}>{isAnswered(p) ? "Change" : "Answer"}</span>
+                </button>
+              ) : <div className="py-3">{words(p)}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
 
-function ChoiceCard({ pick: p, enabled, busy, onZoom, post }: {
-  pick: PortalDecision; enabled: boolean; busy: string | null; onZoom: (o: SelectionOption) => void; post: Post;
+// ─────────────────────────────── One question, full screen
+function Question({ pick: p, rows, sections, enabled, busy, post, onOpen }: {
+  pick: PortalDecision; rows: PortalDecision[]; sections: { name: string; rows: PortalDecision[] }[];
+  enabled: boolean; busy: string | null; post: Post; onOpen: (id: string | null) => void;
 }) {
   const [writing, setWriting] = useState<"own" | "note" | null>(null);
   const [draft, setDraft] = useState("");
+  const [zoom, setZoom] = useState<SelectionOption | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const closeZoom = useCallback(() => setZoom(null), []);
+
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true });
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = overflow; };
+  }, []);
+
+  const i = rows.findIndex((r) => r.id === p.id);
+  const next = rows[i + 1];
   const own = p.status === "selected" && !p.selected_option_id;
   const help = p.status !== "selected" && !!p.help_requested_at;
+  const answered = isAnswered(p);
   const off = !enabled || !!busy;
+  const pictures = p.options.some((o) => o.image_url);
+  // Every option on one screen: as many across as there are, up to four.
+  const across = p.options.length === 2 ? "lg:grid-cols-2" : p.options.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-3";
+  const levels = p.options.some((o) => o.level);
   const cleared = { status: "pending" as const, selected_option_id: null, selected_value: null };
+  const textLink = "min-h-[44px] text-left text-[15px] font-semibold underline decoration-[var(--line)] decoration-2 underline-offset-[6px] hover:decoration-[var(--ink)] disabled:opacity-50";
 
-  function open(kind: "own" | "note") {
+  const choose = (o: SelectionOption, variant?: string) => post({ id: p.id, action: "pick", optionId: o.id, variant }, `${p.id}:${o.id}`,
+    { id: p.id, patch: { status: "selected", selected_option_id: o.id, selected_value: variant ? `${o.label}, ${variant}` : o.label, help_requested_at: null } });
+  function write(kind: "own" | "note") {
     setDraft(kind === "note" ? p.client_note ?? "" : own ? p.selected_value ?? "" : "");
     setWriting(kind);
   }
@@ -249,115 +313,123 @@ function ChoiceCard({ pick: p, enabled, busy, onZoom, post }: {
   }
 
   return (
-    <article id={anchor(p.id)} className={`card scroll-mt-16 p-4 ${p.client_visible === false ? "border-dashed" : ""}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h4 className="text-[18px] font-extrabold leading-tight">{p.category}</h4>
-          {p.description && <p className="mt-0.5 text-[14px] text-[var(--muted)]">{p.description}</p>}
-        </div>
-        {isAnswered(p) && <Check className="mt-0.5 h-5 w-5 shrink-0" strokeWidth={3} style={{ color: GREEN }} aria-label="Chosen" />}
-      </div>
-
-      <div className="mt-3 grid grid-cols-2 gap-2.5" role="radiogroup" aria-label={p.category}>
-        {p.options.map((o) => {
-          const on = p.status === "selected" && p.selected_option_id === o.id;
-          return (
-            <div key={o.id} className="relative">
-              <button role="radio" aria-checked={on} disabled={off}
-                onClick={() => !on && post({ id: p.id, action: "pick", optionId: o.id }, `${p.id}:${o.id}`,
-                  { id: p.id, patch: { status: "selected", selected_option_id: o.id, selected_value: o.label, help_requested_at: null } })}
-                className="flex h-full w-full flex-col overflow-hidden rounded-xl border bg-white text-left"
-                style={{ borderColor: on ? GREEN : "var(--line)", boxShadow: on ? `0 0 0 2px ${GREEN}` : undefined }}>
-                {o.image_url && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={o.image_url} alt={o.label} loading="lazy" className="aspect-[3/2] w-full bg-[var(--line)] object-cover" />
-                )}
-                <span className="flex flex-1 flex-col p-2.5">
-                  <span className="text-[15px] font-bold leading-snug">{o.label}</span>
-                  {o.description && <span className="mt-0.5 text-[13px] leading-snug text-[var(--muted)]">{o.description}</span>}
-                  <span className="mt-auto flex min-h-[24px] items-end justify-between gap-2 pt-1.5">
-                    {o.level ? <LevelMark level={o.level} /> : <span />}
-                    {on && <span className="inline-flex items-center gap-1 text-[13px] font-bold" style={{ color: GREEN }}><Check className="h-4 w-4" strokeWidth={3} aria-hidden />Chosen</span>}
-                  </span>
-                </span>
-              </button>
-              {o.image_url && (
-                <button onClick={() => onZoom(o)} aria-label={`See ${o.label} larger`}
-                  className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center text-white">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/50"><Maximize2 className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden /></span>
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {(own || help) && !writing && (
-        <div className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-[#EEF5F0] p-3">
-          <p className="min-w-0 whitespace-pre-line text-[15px] font-semibold">{own ? p.selected_value : "We'll recommend one for you."}</p>
-          <button disabled={off} onClick={() => post({ id: p.id, action: "clear" }, `${p.id}:clear`, { id: p.id, patch: { ...cleared, help_requested_at: null } })}
-            className="shrink-0 text-[14px] font-bold text-[var(--accent-dark)] disabled:opacity-50">Undo</button>
-        </div>
-      )}
-      {p.client_note && writing !== "note" && (
-        <p className="mt-3 whitespace-pre-line border-l-2 border-[var(--accent)] pl-3 text-[14px]"><b>Your note:</b> {p.client_note}</p>
-      )}
-
-      {writing ? (
-        <div className="mt-3 space-y-2">
-          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} maxLength={600} autoFocus
-            aria-label={writing === "own" ? "Describe what you want" : "Note for this choice"}
-            placeholder={writing === "own" ? "Describe it, or paste a link" : "Anything we should know about this one"}
-            className="w-full resize-none rounded-xl border border-[var(--line)] bg-white p-3 text-[16px] focus:border-[var(--accent)] focus:outline-none" />
-          <div className="flex justify-end gap-2">
-            <button onClick={() => setWriting(null)} className="btn btn-ghost">Cancel</button>
-            <button disabled={off || (writing === "own" && !draft.trim())} onClick={saveText} className="btn btn-primary disabled:opacity-50">{busy === `${p.id}:text` ? "Saving…" : "Save"}</button>
+    <div role="dialog" aria-modal="true" aria-label={p.category} className="fixed inset-0 z-40 flex flex-col bg-white text-[var(--ink)]">
+        <header className="shrink-0 overflow-y-hidden px-5 [scrollbar-gutter:stable] pt-2 sm:px-8 lg:px-12 lg:pt-5">
+          <div className="mx-auto max-w-[1320px]">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-[15px] font-semibold">{p.section}</p>
+            <button onClick={() => onOpen(null)} className="min-h-[44px] text-[15px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]">Save and close</button>
           </div>
-        </div>
-      ) : (
-        <div className="mt-2 flex flex-wrap gap-x-5 text-[14px] font-bold text-[var(--accent-dark)]">
-          <button disabled={off} onClick={() => open("own")} className="inline-flex min-h-[44px] items-center gap-1.5 disabled:opacity-50"><Pencil className="h-4 w-4" aria-hidden />Something else</button>
-          {!help && (
-            <button disabled={off} onClick={() => post({ id: p.id, action: "help" }, `${p.id}:help`, { id: p.id, patch: { ...cleared, help_requested_at: new Date().toISOString() } })}
-              className="inline-flex min-h-[44px] items-center gap-1.5 disabled:opacity-50"><HelpCircle className="h-4 w-4" aria-hidden />Help me choose</button>
-          )}
-          <button disabled={off} onClick={() => open("note")} className="inline-flex min-h-[44px] items-center gap-1.5 disabled:opacity-50"><MessageSquare className="h-4 w-4" aria-hidden />{p.client_note ? "Edit note" : "Add a note"}</button>
-        </div>
-      )}
-    </article>
-  );
-}
+          {/* One bar per part of the house, filled as its questions are answered. */}
+          <div className="flex gap-1.5" role="img" aria-label={`${answeredCount(rows)} of ${rows.length} answered`}>
+            {sections.map((s) => (
+              <span key={s.name} className="h-[3px] overflow-hidden bg-[var(--line)]" style={{ flexGrow: s.rows.length, flexBasis: 0 }}>
+                <span className="block h-full bg-[var(--accent)] transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${(answeredCount(s.rows) / s.rows.length) * 100}%` }} />
+              </span>
+            ))}
+          </div>
+          </div>
+        </header>
 
-function Summary({ sections, onEdit }: { sections: { name: string; rows: PortalDecision[] }[]; onEdit?: (id: string) => void }) {
-  return (
-    <>
-      {sections.map((s) => (
-        <section key={s.name} className="card p-4">
-          <p className="label">{s.name}</p>
-          <ul className="mt-1 divide-y divide-[var(--line)]">
-            {s.rows.map((p) => {
-              const img = p.options.find((o) => o.id === p.selected_option_id)?.image_url;
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] px-5 pb-8 pt-6 sm:px-8 lg:px-12 lg:pt-10">
+          <div className="mx-auto max-w-[1320px]">
+          <h2 ref={titleRef} tabIndex={-1} className="text-[32px] font-medium leading-[1.05] tracking-[-0.03em] outline-none lg:text-[52px]">{p.category}</h2>
+          {(p.description || levels) && (
+            <p className="mt-2.5 max-w-[68ch] text-[16px] leading-relaxed text-[var(--muted)] lg:mt-3 lg:text-[18px]">
+              {p.description}{levels && <> <span className="font-semibold text-[var(--ink)]">$ to $$$</span> compares these options with each other.</>}
+            </p>
+          )}
+
+          <div role="radiogroup" aria-label={p.category} className={`mt-6 grid gap-3 lg:mt-9 lg:gap-6 ${pictures ? `sm:grid-cols-2 sm:gap-5 ${across}` : across}`}>
+            {p.options.map((o) => {
+              const on = p.status === "selected" && p.selected_option_id === o.id;
+              const variant = on ? pickedVariant(o, p.selected_value) : null;
               return (
-                <li key={p.id} className="flex items-center gap-3 py-2.5">
-                  <span className="flex h-12 w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--paper)]">
-                    {img
-                      // eslint-disable-next-line @next/next/no-img-element
-                      ? <img src={img} alt="" className="h-full w-full object-cover" />
-                      : p.help_requested_at && p.status !== "selected" ? <HelpCircle className="h-5 w-5 text-[var(--muted)]" aria-hidden /> : <Check className="h-5 w-5 text-[var(--muted)]" aria-hidden />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[13px] text-[var(--muted)]">{p.category}</span>
-                    <span className="block whitespace-pre-line text-[16px] font-bold leading-snug">{answerText(p)}</span>
-                    {p.client_note && <span className="block whitespace-pre-line text-[13px] text-[var(--muted)]">{p.client_note}</span>}
-                  </span>
-                  {onEdit && <button onClick={() => onEdit(p.id)} aria-label={`Change ${p.category}`} className="min-h-[44px] shrink-0 text-[14px] font-bold text-[var(--accent-dark)]">Change</button>}
-                </li>
+                <div key={o.id} className="group relative flex flex-col overflow-hidden rounded-[6px] bg-[var(--paper)]">
+                  {/* The frame lies over the picture, so choosing one never moves it. */}
+                  <span aria-hidden className={`pointer-events-none absolute inset-0 z-10 rounded-[6px] border-[3px] transition-colors duration-200 motion-reduce:transition-none ${on ? "border-[var(--accent)]" : "border-transparent group-hover:border-[var(--ink)]"}`} />
+                  <button role="radio" aria-checked={on} aria-disabled={off} onClick={() => !on && !off && choose(o)}
+                    className={`w-full flex-1 text-left ${pictures ? "flex sm:flex-col" : "flex items-start gap-4 p-5 lg:p-7"}`}>
+                    {o.image_url && (
+                      <span className="relative block w-[42%] shrink-0 sm:aspect-[4/3] sm:w-full">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={o.image_url} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                      </span>
+                    )}
+                    <span className={`block min-w-0 flex-1 ${pictures ? "p-4 lg:p-5" : ""}`}>
+                      <span className={`block text-[18px] font-semibold leading-snug tracking-[-0.01em] lg:text-[21px] ${on && pictures ? "pr-8 sm:pr-0" : ""}`}>{o.label}</span>
+                      {o.description && <span className="mt-1 block text-[15px] leading-snug text-[var(--muted)] lg:text-[16px]">{o.description}</span>}
+                      {o.level && <span className="mt-2.5 block"><LevelMark level={o.level} /></span>}
+                    </span>
+                    {!pictures && (on ? <Mark className="shrink-0" /> : <span aria-hidden className="h-7 w-7 shrink-0 rounded-full border-2 border-[#AEB6B9]" />)}
+                  </button>
+                  {pictures && on && <Mark className="pointer-events-none absolute right-3 top-3" />}
+                  {o.image_url && (
+                    <button onClick={() => setZoom(o)} aria-label={`See ${o.label} larger`} className="absolute left-1 top-1 flex h-11 w-11 items-center justify-center text-white">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-[4px] bg-black/50"><Maximize2 className="h-4 w-4" aria-hidden /></span>
+                    </button>
+                  )}
+                  {on && o.variant && (
+                    <div role="group" aria-label={o.variant.name} className="px-4 pb-3 lg:px-5">
+                      <p aria-hidden className="text-[14px] text-[var(--muted)]">{o.variant.name}{o.variant.name === "Color" ? ", if you have one in mind" : ""}</p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {o.variant.values.map((v) => (
+                          <button key={v} aria-pressed={variant === v} disabled={off} onClick={() => choose(o, variant === v ? undefined : v)}
+                            className={`min-h-[44px] rounded-[4px] px-3.5 text-[15px] font-semibold ${variant === v ? "bg-[var(--ink)] text-white" : "bg-white"}`}>{v}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {on && o.url && (
+                    <a href={o.url} target="_blank" rel="noreferrer" className="flex min-h-[44px] items-center gap-1.5 px-4 pb-2 text-[15px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] lg:px-5">
+                      See it on the maker&apos;s site <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                    </a>
+                  )}
+                </div>
               );
             })}
-          </ul>
-        </section>
-      ))}
-    </>
+          </div>
+          {(own || help) && !writing && (
+            <div className="mt-4 flex items-center gap-4 rounded-[6px] bg-[var(--paper)] p-5 ring-[3px] ring-inset ring-[var(--accent)]">
+              <Mark className="shrink-0" />
+              <p className="min-w-0 flex-1 whitespace-pre-line text-[18px] font-semibold leading-snug">{own ? p.selected_value : "We'll recommend one and explain why"}</p>
+              <button disabled={off} onClick={() => post({ id: p.id, action: "clear" }, `${p.id}:clear`, { id: p.id, patch: { ...cleared, help_requested_at: null } })} className={`shrink-0 ${textLink}`}>Undo</button>
+            </div>
+          )}
+
+          {p.client_note && writing !== "note" && <p className="mt-4 whitespace-pre-line text-[16px]"><span className="text-[var(--muted)]">Your note: </span>{p.client_note}</p>}
+          {writing ? (
+            <div className="mt-5">
+              <label className="block text-[16px] font-semibold">{writing === "own" ? "What would you like instead?" : "Your note"}
+                <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} maxLength={600} autoFocus
+                  placeholder={writing === "own" ? "Describe it, or paste a link" : ""}
+                  className="mt-2 w-full resize-none rounded-[4px] border border-[#AEB6B9] bg-white p-3.5 text-[17px] font-normal" />
+              </label>
+              <div className="mt-2 flex gap-3">
+                <button disabled={off || (writing === "own" && !draft.trim())} onClick={saveText} className="btn btn-primary disabled:opacity-50">{busy === `${p.id}:text` ? "Saving…" : "Save"}</button>
+                <button onClick={() => setWriting(null)} className="btn">Cancel</button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 flex flex-wrap gap-x-7">
+              {!help && <button disabled={off} className={textLink} onClick={() => post({ id: p.id, action: "help" }, `${p.id}:help`, { id: p.id, patch: { ...cleared, help_requested_at: new Date().toISOString() } })}>Not sure, recommend one</button>}
+              <button disabled={off} className={textLink} onClick={() => write("own")}>Something else</button>
+              <button disabled={off} className={textLink} onClick={() => write("note")}>{p.client_note ? "Edit note" : "Add a note"}</button>
+            </div>
+          )}
+          {pictures && <p className="mt-3 text-[14px] text-[var(--muted)]">Pictures show the look.</p>}
+          </div>
+        </div>
+
+        <footer className="shrink-0 overflow-y-hidden [scrollbar-gutter:stable] border-t border-[var(--line)] px-5 py-3 sm:px-8 lg:px-12 lg:py-4">
+          <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4">
+          <button disabled={i === 0} onClick={() => onOpen(rows[i - 1].id)} className="btn gap-2 !px-0 disabled:invisible"><ArrowLeft className="h-4 w-4" aria-hidden />Back</button>
+          <span className="text-[14px] tabular-nums text-[var(--muted)]">{i + 1} of {rows.length}</span>
+          <button onClick={() => onOpen(next?.id ?? null)} className={`btn min-h-[52px] min-w-[136px] !px-7 ${answered ? "btn-primary" : "btn-ghost"}`}>{next ? (answered ? "Next" : "Skip for now") : "Look it over"}</button>
+          </div>
+        </footer>
+      {zoom && <Zoom option={zoom} onClose={closeZoom} />}
+    </div>
   );
 }
 

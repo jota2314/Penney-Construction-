@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { isAnswered } from "@/lib/precon/picks";
+import { isAnswered, pickedValue } from "@/lib/precon/picks";
 import type { SelectionOption } from "@/lib/portal/types";
 
 export const runtime = "nodejs";
@@ -11,7 +11,7 @@ const fail = (error: string, status: number) => NextResponse.json({ error }, { s
 
 /**
  * POST /api/portal/picks: the client's pre-construction picks.
- *   { token, id, action: "pick", optionId }  choose one of our options
+ *   { token, id, action: "pick", optionId, variant? }  choose one of our options, and its color
  *   { token, id, action: "own", value }      describe something else
  *   { token, id, action: "help" }            ask us to recommend
  *   { token, id, action: "note", value }     note on this choice ("" clears it)
@@ -64,7 +64,9 @@ export async function POST(request: NextRequest) {
     case "pick": {
       const chosen = ((row.options as SelectionOption[]) || []).find((o) => o.id === body.optionId);
       if (!chosen) return fail("That option is no longer available. Refresh the page.", 400);
-      patch = picked(chosen.label, chosen.id);
+      const variant = text(body.variant);
+      if (variant && !chosen.variant?.values.includes(variant)) return fail("That color is no longer available. Refresh the page.", 400);
+      patch = picked(pickedValue(chosen, variant), chosen.id);
       break;
     }
     case "own": {

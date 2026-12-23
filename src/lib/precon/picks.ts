@@ -1,3 +1,4 @@
+import type { SelectionOption } from "@/lib/portal/types";
 import { SECTION_ORDER } from "./starter-choices";
 
 // Pre-construction picks, shared by the client portal, the office's Portal tab
@@ -11,6 +12,13 @@ export interface PickState {
 
 /** Picked an option (or typed their own), or asked us to recommend one. */
 export const isAnswered = (p: PickState) => p.status === "selected" || !!p.help_requested_at;
+
+/** What we store for a picked option: "Trex Enhance composite, Clam Shell". */
+export const pickedValue = (o: SelectionOption, variant?: string | null) => (variant ? `${o.label}, ${variant}` : o.label);
+
+/** The color (or other variant) inside a stored pick, if one was chosen. */
+export const pickedVariant = (o: SelectionOption, value: string | null) =>
+  o.variant?.values.find((v) => pickedValue(o, v) === value) ?? null;
 
 export const answeredCount = (rows: PickState[]) => rows.filter(isAnswered).length;
 

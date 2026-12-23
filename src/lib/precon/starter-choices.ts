@@ -1,21 +1,20 @@
-// The starter set of pre-construction choices. The office loads the ones a job
-// needs from the project's Portal tab, edits them for that job, and publishes
-// them. The client picks before the estimate is priced.
+// The starter set of pre-construction choices: only the answers that move the
+// price of the job. The office loads the ones a job needs from the project's
+// Portal tab, edits them for that job, and publishes them. The client answers
+// before the estimate is priced.
 //
-// Pictures are generic examples of each TYPE (public/precon-options), never a
-// specific product. `level` compares cost inside one choice only: 1 lowest,
-// 3 highest. No dollar amounts live here.
+// Brand, line and color names are real and were checked at the manufacturers
+// on 12/22/2026; `url` opens the maker's own page. Pictures in
+// public/precon-options are examples of the look, not product photos. `level`
+// compares cost inside one choice only (1 lowest, 3 highest) and is left off
+// where we have no basis for it. No dollar amounts live here.
 
-export type CostLevel = 1 | 2 | 3;
+import type { SelectionOption } from "@/lib/portal/types";
 
-export interface StarterOption {
-  id: string;
-  label: string;
-  description: string;
-  level?: CostLevel;
+export type StarterOption = Omit<SelectionOption, "image_url" | "image_bucket" | "image_path" | "price_delta"> & {
   /** File in public/precon-options. */
   image?: string;
-}
+};
 
 export interface StarterChoice {
   key: string;
@@ -24,188 +23,250 @@ export interface StarterChoice {
   description: string;
   /** Finds the estimate line this choice prices, to suggest the link. */
   lineMatch?: RegExp;
+  /** Only for some jobs: starts unticked in the office's list. */
+  special?: boolean;
   options: StarterOption[];
 }
 
-const opt = (key: string, id: string, label: string, description: string, level?: CostLevel): StarterOption => ({
-  id, label, description, level, image: `${key}-${id}.jpg`,
-});
+export const SECTION_ORDER = ["The plan", "Systems", "Outside", "Inside", "Kitchen and baths"];
+
+const ANDERSEN = "https://www.andersenwindows.com/windows-and-doors/series";
+const TIMBERTECH = "https://timbertech.com/colors";
+const TREX = "https://www.trex.com/products/decking";
+const COLOR = (...values: string[]) => ({ name: "Color", values });
+
+const LVP = {
+  label: "COREtec Pro Plus vinyl plank", description: "Waterproof and hard to scratch.", level: 1 as const,
+  url: "https://coretecfloors.com/en-us",
+  variant: COLOR("Laguna Oak", "Chesapeake Oak", "Biscayne Oak", "Flagstaff Oak", "Quincy Oak", "Belmont Hickory"),
+};
+
+const ENGINEERED = {
+  label: "Mirage engineered white oak", description: "Real white oak on top of a stable wood core. Comes finished, so there's no sanding or fumes in the house.", level: 3 as const,
+  url: "https://www.miragefloors.com/en-us/hardwood-flooring", image: "floor-engineered.jpg",
+  variant: COLOR("Natural", "White Mist", "Stardust", "Rachel", "Ada", "Eleanor"),
+};
 
 export const STARTER_CHOICES: StarterChoice[] = [
-  // ── Exterior
+  // ── The plan
   {
-    key: "siding", section: "Exterior", category: "Siding", lineMatch: /siding/i,
-    description: "The main siding on the outside of the house.",
+    key: "use", section: "The plan", category: "What happens when it's finished?", special: true,
+    description: "This sets the finish level for the whole house.",
     options: [
-      opt("siding", "vinyl", "Vinyl clapboard", "Never needs paint. The easiest to match to existing vinyl.", 1),
-      opt("siding", "fiber-cement", "Fiber cement clapboard", "Crisp painted look, very durable. Repaint in time.", 2),
-      opt("siding", "cedar", "Cedar shingle", "Natural New England look that weathers or takes a stain.", 3),
+      { id: "rent", label: "Rent both units", description: "Finishes that hold up and are easy to maintain." },
+      { id: "sell", label: "Sell", description: "Finishes buyers notice, kitchens and baths first." },
+      { id: "live", label: "Live in one, rent the other", description: "One unit finished for you, one finished to last." },
     ],
   },
   {
-    key: "window-style", section: "Exterior", category: "Window style", lineMatch: /window/i,
-    description: "How the windows open.",
+    key: "same", section: "The plan", category: "Should both units match?", special: true,
+    description: "One set of finishes is simpler to order and to build.",
     options: [
-      opt("window-style", "double-hung", "Double hung", "Slides up and down. The classic look for a New England house.", 1),
-      opt("window-style", "casement", "Casement", "Cranks open like a door. More glass, tight seal.", 2),
+      { id: "same", label: "Yes, the same finishes in both", description: "Your answers here cover both units." },
+      { id: "different", label: "No, one is a step up", description: "Tell us which unit in a note." },
     ],
   },
   {
-    key: "window-grids", section: "Exterior", category: "Window grids", lineMatch: /window/i,
-    description: "The bars that divide the glass.",
+    key: "basement", section: "The plan", category: "How should the basement work?", special: true,
+    description: "This decides the walls, the stairs and how many electric meters you need.",
     options: [
-      opt("window-grids", "none", "No grids", "Clear glass, the most open view.", 1),
-      opt("window-grids", "two-over-one", "2 over 1", "Divided on top, clear on the bottom.", 2),
-      opt("window-grids", "six-over-six", "6 over 6", "Traditional Colonial look, top and bottom.", 2),
+      { id: "split", label: "Split between the units", description: "A wall down the middle. Each unit has its own side, stairs and equipment. Two electric meters can cover the house.", image: "basement-split.jpg" },
+      { id: "shared", label: "Shared by both units", description: "One open space both can use. Shared lights need a third electric meter for the house.", image: "basement-shared.jpg" },
+      { id: "one", label: "Belongs to one unit", description: "The other unit gets no basement access. Its equipment needs another spot." },
+    ],
+  },
+  // ── Systems
+  {
+    key: "heating", section: "Systems", category: "Heating and cooling", lineMatch: /heat pump|hvac|heating/i,
+    description: "The biggest system in the house. It also sets the size of the electric service.",
+    options: [
+      { id: "ducted", label: "Ducted heat pump, all electric", description: "Heats and cools through vents in every room, with electric backup for the coldest days. Mitsubishi Electric or equal.", image: "heating-ducted-heat-pump.jpg", url: "https://www.mitsubishicomfort.com/products/ducted-solutions" },
+      { id: "ductless", label: "Ductless heat pump, all electric", description: "A wall unit in each main room and no ductwork. Mitsubishi Electric or equal.", image: "heating-ductless.jpg", url: "https://www.mitsubishicomfort.com" },
+      { id: "dual", label: "Heat pump with a gas furnace behind it", description: "The heat pump does most of the year and gas takes over in deep cold. Needs gas service.", image: "heating-dual-fuel.jpg" },
+      { id: "gas", label: "Gas furnace and central air", description: "The traditional setup, with vents in every room. Needs gas service.", image: "heating-gas-furnace.jpg" },
     ],
   },
   {
-    key: "window-color", section: "Exterior", category: "Window color", lineMatch: /window/i,
-    description: "The frame color.",
+    key: "zones", section: "Systems", category: "Thermostats", lineMatch: /thermostat/i,
+    description: "Upstairs runs warmer than downstairs. A second zone evens it out.",
     options: [
-      opt("window-color", "white", "White inside and out", "Clean, and works with every siding color.", 1),
-      opt("window-color", "black-out", "Black outside, white inside", "Modern from the street, light inside.", 2),
-      opt("window-color", "black-both", "Black inside and out", "A bold frame in every room.", 3),
+      { id: "one", label: "One per unit", description: "One temperature for both floors.", level: 1 },
+      { id: "two", label: "Two per unit", description: "Upstairs and downstairs set separately.", level: 2 },
     ],
   },
   {
-    key: "front-door", section: "Exterior", category: "Front door", lineMatch: /exterior door|entry door/i,
-    description: "The style of the entry door.",
+    key: "electric", section: "Systems", category: "Electric service", lineMatch: /electrical service|service.*meter/i,
+    description: "How much power comes in. All electric heat, cooking and car charging need more.",
     options: [
-      opt("front-door", "six-panel", "Six panel", "Traditional and solid.", 1),
-      opt("front-door", "craftsman", "Craftsman with glass", "Small windows up top let light in.", 2),
-      opt("front-door", "full-glass", "Full glass", "The most light in the entry.", 3),
+      { id: "200", label: "200 amps for each unit", description: "Room for all electric heat, range, dryer and a car charger.", level: 2 },
+      { id: "100", label: "100 amps for each unit", description: "Works when heat and cooking are on gas.", level: 1 },
     ],
   },
   {
-    key: "decking", section: "Exterior", category: "Porch and deck floor", lineMatch: /decking/i,
-    description: "The boards you walk on.",
+    key: "cooking", section: "Systems", category: "Range and dryer",
+    description: "Gas needs piping to each kitchen and laundry. Electric needs its own heavy circuits.",
     options: [
-      opt("decking", "pressure-treated", "Pressure treated wood", "Lowest cost up front. Needs stain or sealer.", 1),
-      opt("decking", "composite", "Composite", "Looks like wood, no staining.", 2),
-      opt("decking", "pvc", "PVC", "Stays the cleanest and handles moisture best.", 3),
+      { id: "electric", label: "Both electric", description: "No gas needed inside the units.", image: "range-electric.jpg" },
+      { id: "gas-range", label: "Gas range, electric dryer", description: "Gas piped to the kitchens only.", image: "range-gas.jpg" },
+      { id: "gas-both", label: "Both gas", description: "Gas piped to the kitchens and the upstairs laundries.", image: "cooking-gas-both.jpg" },
     ],
   },
   {
-    key: "railing", section: "Exterior", category: "Porch and deck railing", lineMatch: /railing/i,
-    description: "The style of the railing.",
+    key: "hot-water", section: "Systems", category: "Hot water", lineMatch: /water heater/i,
+    description: "Each unit gets its own water heater.",
     options: [
-      opt("railing", "white", "White composite", "Traditional, no painting.", 1),
-      opt("railing", "black-aluminum", "Black aluminum", "Slim and clean, easier to see through.", 2),
-      opt("railing", "cable", "Cable", "The most open view.", 3),
-    ],
-  },
-  // ── Interior
-  {
-    key: "main-floor", section: "Interior", category: "Living area floors", lineMatch: /hardwood|flooring|lvp/i,
-    description: "Living room, dining room, kitchen and halls.",
-    options: [
-      opt("main-floor", "lvp", "Luxury vinyl plank (LVP)", "Waterproof and tough. Good with kids, pets and rentals.", 1),
-      opt("main-floor", "engineered", "Engineered hardwood", "Real wood on top, already finished.", 2),
-      opt("main-floor", "oak", "Oak hardwood", "Solid wood, sanded and finished in place. Can be refinished.", 3),
+      { id: "tank", label: "Electric tank, 50 gallon", description: "Simple and reliable. Rheem or A. O. Smith.", level: 1, image: "hot-water-electric-tank.jpg" },
+      { id: "hybrid", label: "Heat pump water heater", description: "Uses far less power than a standard tank. Rheem ProTerra.", level: 2, image: "hot-water-heat-pump.jpg" },
+      { id: "tankless", label: "Gas tankless", description: "Hot water that doesn't run out, hung on the wall. Navien. Needs gas service.", level: 3, image: "hot-water-tankless.jpg" },
     ],
   },
   {
-    key: "bedroom-floor", section: "Interior", category: "Bedroom floors", lineMatch: /hardwood|flooring|carpet/i,
-    description: "What you want underfoot in the bedrooms.",
+    key: "water-meter", section: "Systems", category: "Water bills", special: true,
+    description: "Decides how the water comes into the house.",
     options: [
-      opt("bedroom-floor", "carpet", "Carpet", "Warm, soft and quiet.", 1),
-      opt("bedroom-floor", "lvp", "Luxury vinyl plank (LVP)", "Same tough floor through the whole home.", 2),
-      opt("bedroom-floor", "oak", "Oak hardwood", "Real wood in every bedroom.", 3),
+      { id: "separate", label: "A meter for each unit", description: "Each unit pays for its own water." },
+      { id: "shared", label: "One meter for the house", description: "You pay the bill, or include it in the rent." },
     ],
   },
   {
-    key: "interior-door", section: "Interior", category: "Interior doors", lineMatch: /interior door/i,
-    description: "The style of the bedroom, bath and closet doors.",
+    key: "lighting", section: "Systems", category: "Lighting", lineMatch: /wiring|lighting/i,
+    description: "How many lights we wire. You choose the decorative fixtures later.",
     options: [
-      opt("interior-door", "six-panel", "Six panel", "Traditional.", 1),
-      opt("interior-door", "two-panel", "Two panel shaker", "Simple square lines.", 2),
-      opt("interior-door", "flat", "Flat", "Smooth and modern.", 1),
+      { id: "basic", label: "Basic", description: "Recessed lights in the kitchen, living room and baths. One ceiling light in each bedroom.", level: 1, image: "lighting-basic.jpg" },
+      { id: "recessed", label: "Recessed in every room", description: "Slim LED recessed lights throughout, bedrooms included.", level: 2, image: "lighting-recessed.jpg" },
+      { id: "full", label: "Recessed, dimmers and under cabinet", description: "Everything above, plus dimmers and lights under the kitchen cabinets.", level: 3, image: "lighting-full.jpg" },
     ],
   },
   {
-    key: "trim", section: "Interior", category: "Trim style", lineMatch: /baseboard|casing|interior trim/i,
+    key: "ev", section: "Systems", category: "Electric car charging",
+    description: "Much easier to run now than after the walls and paving are finished.",
+    options: [
+      { id: "none", label: "Not needed", description: "No charging circuits.", level: 1 },
+      { id: "ready", label: "Get it ready", description: "Conduit to the parking area, so a charger can be added later.", level: 2 },
+      { id: "circuit", label: "A charging circuit for each unit", description: "Wired and ready for your charger.", level: 3 },
+    ],
+  },
+  // ── Outside
+  {
+    key: "siding", section: "Outside", category: "Siding", lineMatch: /siding/i,
+    description: "The addition gets new siding either way. The question is the rest of the house.",
+    options: [
+      { id: "match", label: "Keep it and match the addition", description: "New vinyl on the addition, matched as closely as we can to what's there.", level: 1, image: "siding-keep-match.jpg" },
+      { id: "vinyl", label: "New CertainTeed vinyl on the whole house", description: "Monogram clapboard. One color, all new, never needs paint.", level: 2, image: "siding-vinyl.jpg", url: "https://www.certainteed.com/products/siding-products" },
+      { id: "hardie", label: "James Hardie on the whole house", description: "Fiber cement clapboard with a baked on color. The closest look to painted wood.", level: 3, image: "siding-fiber-cement.jpg", url: "https://www.jameshardie.com/statement-collection-colors/" },
+    ],
+  },
+  {
+    key: "windows", section: "Outside", category: "Windows", lineMatch: /window/i,
+    description: "One line for the whole house. We'll confirm sizes from the plans.",
+    options: [
+      { id: "harvey", label: "Harvey Classic", description: "Vinyl inside and out, with nothing to paint.", level: 1, image: "window-color-white.jpg", variant: COLOR("White") },
+      { id: "andersen-200", label: "Andersen 200 Series", description: "Wood inside, vinyl outside.", level: 2, image: "window-style-double-hung.jpg", url: ANDERSEN, variant: COLOR("White", "Sandtone") },
+      { id: "andersen-400", label: "Andersen 400 Series", description: "Wood inside, vinyl outside. Andersen's most popular line, with the most colors.", level: 3, image: "window-color-black-out.jpg", url: ANDERSEN, variant: COLOR("White", "Black", "Dark Bronze", "Canvas", "Sandtone", "Terratone", "Forest Green") },
+    ],
+  },
+  {
+    key: "decking", section: "Outside", category: "Porch floors", lineMatch: /deck/i,
+    description: "The same boards on every porch.",
+    options: [
+      { id: "trex", label: "Trex Enhance composite", description: "Low upkeep. No staining.", level: 1, image: "decking-trex.jpg", url: TREX, variant: COLOR("Clam Shell", "Foggy Wharf", "Pebble Grey", "Rocky Harbor", "Saddle", "Beach Dune") },
+      { id: "timbertech", label: "TimberTech Terrain+ composite", description: "Low upkeep, with a deeper wood grain.", level: 2, image: "decking-timbertech.jpg", url: TIMBERTECH, variant: COLOR("Weathered Oak", "Dark Oak", "Natural White Oak") },
+      { id: "pvc", label: "TimberTech Vintage PVC", description: "No wood in it at all, so it won't rot. The longest lasting.", level: 3, image: "decking-pvc.jpg", url: TIMBERTECH, variant: COLOR("Weathered Teak", "Coastline", "Dark Hickory", "English Walnut", "Mahogany", "Cypress") },
+    ],
+  },
+  {
+    key: "railing", section: "Outside", category: "Porch railings", lineMatch: /railing/i,
+    description: "For the porches and their stairs.",
+    options: [
+      { id: "composite", label: "White composite", description: "TimberTech or equal. Looks like painted wood without the painting.", level: 1, image: "railing-composite.jpg" },
+      { id: "aluminum", label: "Black aluminum", description: "Slim and nearly maintenance free.", level: 2, image: "railing-aluminum.jpg" },
+    ],
+  },
+  {
+    key: "chimney", section: "Outside", category: "The chimney", special: true,
+    description: "Your drawings show it both ways, so we need your call.",
+    options: [
+      { id: "remove", label: "Take it down", description: "Roofed over, and you gain the space inside.", image: "chimney-remove.jpg" },
+      { id: "keep", label: "Keep it", description: "Repaired and flashed into the new roof.", image: "chimney-keep.jpg" },
+    ],
+  },
+  {
+    key: "parking", section: "Outside", category: "Parking and driveway", lineMatch: /paving|driveway|parking/i, special: true,
+    description: "The surface for the parking on the plan.",
+    options: [
+      { id: "stone", label: "Crushed stone", description: "Lowest cost, and drains on its own.", level: 1, image: "parking-stone.jpg" },
+      { id: "asphalt", label: "Asphalt", description: "Smooth and easy to plow.", level: 2, image: "parking-asphalt.jpg" },
+      { id: "pavers", label: "Pavers", description: "The most finished look. Can be set to drain.", level: 3, image: "parking-pavers.jpg" },
+    ],
+  },
+  // ── Inside
+  {
+    key: "living-floor", section: "Inside", category: "Living area floors", lineMatch: /floor(ing)?\b/i,
+    description: "Living, dining, kitchen and entry.",
+    options: [
+      { id: "lvp", ...LVP, image: "floor-lvp.jpg" },
+      { id: "engineered", ...ENGINEERED },
+      { id: "red-oak", label: "Red oak hardwood", description: "Solid wood, sanded and finished in place. Can be refinished for decades.", level: 2, image: "floor-red-oak.jpg" },
+      { id: "white-oak", label: "White oak hardwood", description: "Solid wood with a calmer grain and a more current color.", level: 3, image: "floor-white-oak.jpg" },
+    ],
+  },
+  {
+    key: "bedroom-floor", section: "Inside", category: "Bedroom floors", lineMatch: /floor(ing)?\b/i,
+    description: "Bedrooms, closets and the upstairs hall.",
+    options: [
+      { id: "carpet", label: "Carpet", description: "Warm and quiet. Shaw or Mohawk.", level: 1, image: "floor-carpet.jpg" },
+      { id: "lvp", ...LVP, image: "floor-lvp.jpg" },
+      { id: "engineered", ...ENGINEERED },
+      { id: "oak", label: "Oak hardwood", description: "The same hardwood as downstairs.", level: 3, image: "bedroom-floor-oak.jpg" },
+    ],
+  },
+  {
+    key: "interior-doors", section: "Inside", category: "Interior doors", lineMatch: /interior doors?/i,
+    description: "Solid core doors are heavier and block more sound. Hollow core costs less.",
+    options: [
+      { id: "six", label: "6 panel", description: "The traditional New England door. Masonite or equal.", image: "interior-door-six-panel.jpg", variant: { name: "Core", values: ["Solid core", "Hollow core"] } },
+      { id: "two", label: "2 panel", description: "Simpler and a little more current. Masonite or equal.", image: "door-two-panel.jpg", variant: { name: "Core", values: ["Solid core", "Hollow core"] } },
+      { id: "three", label: "3 panel", description: "Craftsman style. Masonite or equal.", image: "door-three-panel.jpg", variant: { name: "Core", values: ["Solid core", "Hollow core"] } },
+    ],
+  },
+  {
+    key: "trim", section: "Inside", category: "Trim", lineMatch: /casing|baseboard|trim/i,
     description: "Baseboard and the casing around doors and windows.",
     options: [
-      opt("trim", "colonial", "Colonial", "A shaped profile, the traditional look.", 1),
-      opt("trim", "flat", "Flat stock", "Square and simple, a cleaner look.", 2),
+      { id: "flat", label: "Flat", description: "Square edges, clean lines.", image: "trim-flat.jpg" },
+      { id: "colonial", label: "Colonial", description: "Curved profile that suits an older house.", image: "trim-colonial.jpg" },
     ],
   },
-  // ── Kitchen
+  // ── Kitchen and baths
   {
-    key: "cabinet-style", section: "Kitchen", category: "Cabinet style", lineMatch: /cabinet/i,
-    description: "The shape of the cabinet doors.",
+    key: "cabinets", section: "Kitchen and baths", category: "Kitchen cabinets", lineMatch: /cabinet/i,
+    description: "Just the level for now. You'll choose the door and color with us later.",
     options: [
-      opt("cabinet-style", "shaker", "Shaker", "The most popular. Works with any style.", 1),
-      opt("cabinet-style", "slim-shaker", "Slim shaker", "A thinner frame, a little more modern.", 2),
-      opt("cabinet-style", "flat", "Flat panel", "Smooth fronts, fully modern.", 2),
-    ],
-  },
-  {
-    key: "cabinet-color", section: "Kitchen", category: "Cabinet color", lineMatch: /cabinet/i,
-    description: "The overall direction. We settle the exact color later.",
-    options: [
-      opt("cabinet-color", "white", "White", "Bright and timeless.", 1),
-      opt("cabinet-color", "wood", "Wood tone", "Warm natural oak or walnut.", 2),
-      opt("cabinet-color", "two-tone", "Two tone", "White perimeter with a colored island or base.", 2),
+      { id: "medium", label: "Medium", description: "Fabuwood Allure. Well built, set sizes, soft close.", level: 1, image: "cabinets-medium.jpg", url: "https://fabuwood.com/doors/galaxy-frost" },
+      { id: "high", label: "High end", description: "KraftMaid. Semi custom, with more sizes, finishes and storage inside.", level: 2, image: "cabinets-high.jpg" },
+      { id: "custom", label: "Custom", description: "Built for the room by a cabinet shop.", level: 3, image: "cabinets-custom.jpg" },
     ],
   },
   {
-    key: "countertop", section: "Kitchen", category: "Kitchen countertops", lineMatch: /quartz|counter/i,
-    description: "The top on the cabinets and island.",
+    key: "counters", section: "Kitchen and baths", category: "Kitchen counters", lineMatch: /counter/i,
+    description: "All quartz. The pattern is what moves the price.",
     options: [
-      opt("countertop", "laminate", "Laminate", "Lowest cost, many patterns.", 1),
-      opt("countertop", "quartz-plain", "Quartz, light and simple", "No sealing. Even color, hides seams well.", 2),
-      opt("countertop", "quartz-veined", "Quartz, marble look", "No sealing. Bold veins.", 3),
-      opt("countertop", "granite", "Granite", "Natural stone, every slab is different. Seal it yearly.", 2),
+      { id: "frost", label: "MSI Frost White", description: "Plain bright white.", level: 1, image: "counter-frost-white.jpg", url: "https://www.msisurfaces.com/quartz-countertops/frost-white-quartz/" },
+      { id: "laza", label: "MSI Calacatta Laza", description: "Milky white with soft brown veins.", level: 2, image: "counter-calacatta-laza.jpg", url: "https://www.msisurfaces.com/quartz-countertops/calacatta-laza-quartz/" },
+      { id: "brittanicca", label: "Cambria Brittanicca", description: "Creamy white with bold grey veins. Made in the USA.", level: 3, image: "counter-brittanicca.jpg", url: "https://www.cambriausa.com/quartz-colors/brittanicca/" },
     ],
   },
   {
-    key: "backsplash", section: "Kitchen", category: "Backsplash", lineMatch: /backsplash/i,
-    description: "The wall between the counter and the upper cabinets.",
+    key: "baths", section: "Kitchen and baths", category: "Full bathrooms", lineMatch: /tile/i,
+    description: "How much tile goes on the tub and shower walls.",
     options: [
-      opt("backsplash", "subway", "Classic subway tile", "White tile in a brick pattern.", 1),
-      opt("backsplash", "handmade", "Handmade look tile", "Soft shine with color variation.", 2),
-      opt("backsplash", "slab", "Full slab", "The countertop runs up the wall, no grout.", 3),
-    ],
-  },
-  {
-    key: "range", section: "Kitchen", category: "Range", lineMatch: /kitchen plumbing|gas line/i,
-    description: "This sets the gas and electrical work.",
-    options: [
-      opt("range", "gas", "Gas", "Open flame. Needs a gas line."),
-      opt("range", "electric", "Electric smooth top", "Glass top, no gas line."),
-      opt("range", "induction", "Induction", "Fast and cool to the touch. Needs magnetic pans."),
-    ],
-  },
-  // ── Bathrooms
-  {
-    key: "shower", section: "Bathrooms", category: "Tub and shower", lineMatch: /shower pan|shower|bath.*tile/i,
-    description: "The main bathroom.",
-    options: [
-      opt("shower", "acrylic", "Tub with acrylic walls", "No grout to clean. The lowest cost.", 1),
-      opt("shower", "tile-tub", "Tub with tile walls", "A tub and a finished tile look.", 2),
-      opt("shower", "walk-in", "Walk-in tile shower", "Tile walls and floor with a glass door.", 3),
-    ],
-  },
-  {
-    key: "bath-floor", section: "Bathrooms", category: "Bathroom floor", lineMatch: /bath.*tile/i,
-    description: "The tile on the floor.",
-    options: [
-      opt("bath-floor", "porcelain", "Large porcelain tile", "Stone look with few grout lines.", 1),
-      opt("bath-floor", "hex", "Hexagon mosaic", "Small tiles, classic New England bath.", 2),
-      opt("bath-floor", "wood-look", "Wood look tile", "Warm look, fully waterproof.", 1),
-    ],
-  },
-  {
-    key: "vanity", section: "Bathrooms", category: "Vanity", lineMatch: /vanit/i,
-    description: "The bathroom cabinet and sink.",
-    options: [
-      opt("vanity", "white-shaker", "White shaker", "Clean, with plenty of storage.", 1),
-      opt("vanity", "wood", "Natural wood", "Warm wood with a white top.", 2),
-      opt("vanity", "floating", "Floating", "Wall hung, the floor runs underneath.", 3),
+      { id: "acrylic", label: "Acrylic walls", description: "Sterling by Kohler tub and shower. Tile on the floor only. No grout to maintain.", level: 1, image: "baths-acrylic.jpg" },
+      { id: "mixed", label: "Tiled shower, acrylic tub walls", description: "Tile where it shows most, acrylic in the second bath.", level: 2, image: "baths-mixed.jpg" },
+      { id: "tile", label: "Tile in every bath", description: "Tile to the ceiling at the tub and the shower, with a glass shower door.", level: 3, image: "baths-tile.jpg" },
     ],
   },
 ];
 
-export const SECTION_ORDER = ["The house", "Exterior", "Interior", "Kitchen", "Bathrooms"];
+/** A starter choice's options as they're stored on the client_selections row. */
+export const storedOptions = (c: StarterChoice): SelectionOption[] =>
+  c.options.map(({ image, ...o }) => ({ ...o, image_url: image ? `/precon-options/${image}` : undefined }));

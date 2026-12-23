@@ -27,11 +27,11 @@ export default function ClientPortalPage() {
   const refresh = useCallback(() => load(true), [load]);
   useVisibleRefresh(refresh);
 
-  if (error && !data) return <Shell><p className="max-w-sm px-8 text-center text-[15px] text-[#9E4E28]">{error}</p></Shell>;
-  if (!data) return <Shell><p className="text-[15px] font-semibold text-[#606B65]">Loading your project…</p></Shell>;
+  if (error && !data) return <Shell><p className="max-w-sm px-8 text-center text-[15px] text-[#A63D00]">{error}</p></Shell>;
+  if (!data) return <Shell><p className="text-[15px] font-semibold text-[#596367]">Loading your project…</p></Shell>;
   return <ClientPortalView data={data} token={token} onReload={load} />;
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  return <div className="flex min-h-screen items-center justify-center bg-[#F7F5F1]">{children}</div>;
+  return <div className="flex min-h-screen items-center justify-center bg-white">{children}</div>;
 }
