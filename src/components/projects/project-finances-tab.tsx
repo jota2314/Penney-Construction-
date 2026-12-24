@@ -55,6 +55,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { moveInvoiceToLine, moveWorkerHours } from "@/lib/actions/line-reassign";
 import { closeLineItem, reopenLineItem } from "@/lib/actions/line-closeout";
+import { approvedBudgetCost } from "@/lib/finance/approved-budget";
 import { InvoiceSplitDialog } from "./invoice-split-dialog";
 import { ApplyReceiptButton } from "./apply-receipt-button";
 import { ClientInvoiceDialog } from "@/components/invoices/client-invoice-dialog";
@@ -334,9 +335,8 @@ export function ProjectFinancesTab({
   // ── Change orders (from change_orders table) ──
   const coData = useMemo(() => {
     const approved = changeOrders.filter(co => co.status === "approved");
-    const totalCostImpact = approved.reduce((sum, co) => sum + (Number(co.cost_impact) || 0), 0);
     const totalPriceImpact = approved.reduce((sum, co) => sum + (Number(co.price_impact) || 0), 0);
-    return { all: changeOrders, approved, totalCostImpact, totalPriceImpact };
+    return { all: changeOrders, approved, totalPriceImpact };
   }, [changeOrders]);
 
   // ── Totals ──
@@ -363,10 +363,7 @@ export function ProjectFinancesTab({
   // against the whole job: adjusted contract less what it will cost, where
   // cost-to-come is the budget until actuals exceed it.
   const cashPosition = paymentData.totalReceived - paidSpend;
-  const budgetedCost =
-    budgetVsActual
-      .filter((l) => !l.is_section_header)
-      .reduce((s, l) => s + (Number(l.budgeted_cost) || 0), 0) + coData.totalCostImpact;
+  const budgetedCost = approvedBudgetCost(budgetVsActual, changeOrders);
   const projectedCost = Math.max(budgetedCost, totalActual);
   const canProject = adjustedBudget > 0 && budgetedCost > 0;
   const profit = canProject ? adjustedBudget - projectedCost : cashPosition;
