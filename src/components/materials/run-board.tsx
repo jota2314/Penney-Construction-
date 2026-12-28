@@ -7,7 +7,7 @@ import { mapsLink } from "@/lib/materials/stores";
 import type { RunLine, RunLineStatus, RunOrder } from "@/lib/materials/types";
 import { cn } from "@/lib/utils";
 import { MaterialPicture } from "./material-art";
-import { PickupTruck } from "./pickup-truck";
+import { TruckBed } from "./truck-bed";
 import styles from "./talk-to-order.module.css";
 
 type Result = Promise<{ error?: string }>;
@@ -64,23 +64,26 @@ export function RunBoard({ orders, canApprove, onMark, onApprove, onDeliver }: R
 
   if (!orders.length) {
     return (
-      <div className="mx-auto w-full max-w-md py-12 text-center">
-        <div className={cn(styles.road, "pt-6")}><PickupTruck load={[]} /></div>
-        <h2 className="mt-6 text-xl font-semibold">Nothing to run</h2>
-        <p className="mt-1 text-muted-foreground">New orders from the guys and the PMs show up here.</p>
+      <div className="mx-auto w-full max-w-4xl">
+        <TruckBed load={[]}>
+          <p className={cn(styles.floorText, "absolute inset-x-[17%] bottom-[10%] top-[26%] flex items-center justify-center text-center text-[clamp(1.35rem,5.6vw,3.4rem)] text-white [text-shadow:0_2px_18px_rgb(0_0_0/.8)]")}>Nothing to run</p>
+        </TruckBed>
+        <p className="mt-4 text-muted-foreground">New orders from the guys and the PMs show up here.</p>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 pb-10">
-      <header>
-        <div className={cn(styles.road, "pt-6")}><PickupTruck load={loaded.map((l) => ({ key: l.id, kind: l.kind }))} /></div>
-        <p className="mt-3 text-center text-lg font-medium">
+    <div className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 pb-10 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:gap-10">
+      <header className="lg:sticky lg:top-0 lg:self-start">
+        <TruckBed load={loaded.map((l) => ({ key: l.id, kind: l.kind }))} />
+        <p className={cn(styles.floorText, "mt-4 text-3xl")}>
           {open ? `${open} left to load` : lines.length ? "Truck is loaded" : "Nothing approved yet"}
-          <span className="text-muted-foreground">{lines.length ? `, ${stops.length} ${stops.length === 1 ? "pickup" : "pickups"}, ${active.length} ${active.length === 1 ? "drop" : "drops"}` : ""}</span>
+          <span className="mt-1 block font-sans text-base font-normal tracking-normal text-muted-foreground">{lines.length ? `${stops.length} ${stops.length === 1 ? "pickup" : "pickups"}, ${active.length} ${active.length === 1 ? "drop" : "drops"}` : ""}</span>
         </p>
       </header>
+
+      <div className="flex min-w-0 flex-col gap-8">
 
       {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 
@@ -120,7 +123,7 @@ export function RunBoard({ orders, canApprove, onMark, onApprove, onDeliver }: R
                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   >
                     <span className="relative shrink-0">
-                      <MaterialPicture kind={line.kind} src={line.imageUrl} name={line.name} className={cn("h-16 w-16", line.status && "opacity-40")} />
+                      <MaterialPicture kind={line.kind} src={line.imageUrl} name={line.name} className={cn("h-20 w-20", line.status && "opacity-40")} />
                       {line.status === "loaded" && <span className="absolute inset-0 flex items-center justify-center"><Check className="h-9 w-9 rounded-full bg-emerald-600 p-1.5 text-white" /></span>}
                     </span>
                     <span className="min-w-0 flex-1">
@@ -161,6 +164,7 @@ export function RunBoard({ orders, canApprove, onMark, onApprove, onDeliver }: R
           </ul>
         </section>
       )}
+      </div>
     </div>
   );
 }

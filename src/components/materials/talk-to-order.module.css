@@ -1,27 +1,15 @@
-.truck { position: relative; width: min(100%, 330px); margin-inline: auto; }
-.bed { position: absolute; left: 5%; top: 0; width: 47%; height: 49%; z-index: 1; }
-.cargo { position: absolute; width: 27%; aspect-ratio: 1; animation: drop .55s cubic-bezier(.3, 1.5, .5, 1) both; }
-.leaving { animation: drive 1.5s cubic-bezier(.6, 0, .9, .4) forwards; }
-.leaving .wheel { animation: spin .5s linear infinite; }
-.road { overflow: hidden; border-bottom: 3px solid color-mix(in oklch, var(--foreground) 22%, transparent); }
-.card { animation: rise .35s ease-out both; }
-.mic { position: relative; }
-.mic::before, .mic::after { content: ""; position: absolute; inset: 0; border-radius: 9999px; border: 3px solid var(--primary); opacity: 0; pointer-events: none; }
-.hot::before { animation: ring 1.7s ease-out infinite; }
-.hot::after { animation: ring 1.7s .85s ease-out infinite; }
-.thinking span { display: inline-block; animation: bob .9s ease-in-out infinite; }
-.thinking span:nth-child(2) { animation-delay: .15s; }
-.thinking span:nth-child(3) { animation-delay: .3s; }
+.cargo { position: absolute; aspect-ratio: 1; transition: left .45s ease, bottom .45s ease, width .45s ease; animation: land .5s cubic-bezier(.3, 1.25, .5, 1) both; filter: drop-shadow(0 3px 4px rgb(0 0 0 / .75)) drop-shadow(0 14px 14px rgb(0 0 0 / .45)); }
+.floorText { font-family: var(--font-archivo), sans-serif; font-weight: 700; letter-spacing: -.02em; line-height: 1.08; text-wrap: balance; }
+.levels { display: inline-flex; align-items: center; gap: 4px; height: 26px; }
+.levels span { width: 4px; height: 100%; border-radius: 2px; background: currentColor; animation: level .8s ease-in-out infinite; }
+.levels span:nth-child(2) { animation-delay: -.55s; }
+.levels span:nth-child(3) { animation-delay: -.25s; }
+.levels span:nth-child(4) { animation-delay: -.4s; }
 
-@keyframes drop { from { transform: translateY(-70px) rotate(-18deg); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes drive { 0% { transform: none; } 12% { transform: translateX(-9px); } to { transform: translateX(135%); } }
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes ring { from { transform: scale(1); opacity: .75; } to { transform: scale(1.75); opacity: 0; } }
-@keyframes bob { 50% { transform: translateY(-4px); } }
+@keyframes land { from { transform: translateY(-60%) scale(1.25); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes level { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .cargo, .card, .hot::before, .hot::after, .thinking span, .leaving .wheel { animation: none; }
-  .hot::before { opacity: .6; transform: scale(1.15); }
-  .leaving { animation: none; opacity: 0; }
+  .cargo { animation: none; transition: none; }
+  .levels span { animation: none; transform: scaleY(.6); }
 }
