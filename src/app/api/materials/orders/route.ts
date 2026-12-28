@@ -1,0 +1,105 @@
+import { NextRequest, NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { loadRun } from "@/lib/materials/load";
+import { approveOrder, deliverOrder, orderShape, planOrder, saveOrder, type OrderActor } from "@/lib/materials/orders";
+import { mapsLink, STORES } from "@/lib/materials/stores";
+
+export const runtime = "nodejs";
+
+/**
+ * POST /api/materials/orders: material orders for the Penney MCP only.
+ * x-service-key + x-penney-actor (the verified caller's profile id), the same
+ * handshake as /api/change-orders. The app itself uses the server actions.
+ *
+ * run: every open order, line by line. preview: how an order would split, nothing
+ * saved. create, approve and deliver do exactly what the buttons in the app do.
+ */
+const inputs = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("run") }).strict(),
+  z.object({ action: z.literal("preview"), order: orderShape }).strict(),
+  z.object({ action: z.literal("create"), order: orderShape }).strict(),
+  z.object({ action: z.literal("approve"), order_id: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("deliver"), order_id: z.string().uuid() }).strict(),
+]);
+
+const refuse = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+async function caller(request: NextRequest): Promise<OrderActor | NextResponse> {
+  const db = createAdminClient();
+  const { data, error } = await db.from("app_settings").select("value").eq("key", "proposal_pdf_service_key").single();
+  const expected = Buffer.from(String(data?.value ?? ""));
+  const actual = Buffer.from(request.headers.get("x-service-key") ?? "");
+  if (error || !expected.length || actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    return refuse("Unauthorized", 401);
+  }
+  const id = z.string().uuid().safeParse(request.headers.get("x-penney-actor"));
+  if (!id.success) return refuse("Verified caller required", 401);
+  const { data: profile } = await db.from("profiles").select("id, full_name, email, role").eq("id", id.data).maybeSingle();
+  if (!profile) return refuse("Verified caller required", 401);
+  if (!profile.role || profile.role === "field") return refuse("Ordering from chat is for the office. Use the crew app.", 403);
+  return { db, id: profile.id, name: profile.full_name || profile.email, role: profile.role };
+}
+
+export async function POST(request: NextRequest) {
+  const me = await caller(request);
+  if (me instanceof NextResponse) return me;
+  const parsed = inputs.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return refuse(parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
+  }
+  const input = parsed.data;
+
+  if (input.action === "run") {
+    const orders = await loadRun(me.db).catch(() => null);
+    if (!orders) return refuse("Orders could not load.", 500);
+    const stores = new Set(orders.flatMap((o) => o.lines.map((l) => l.store)).filter((s): s is string => !!s));
+    return NextResponse.json({
+      orders,
+      directions: Object.fromEntries([...stores].map((s) => [s, mapsLink(s)])),
+      stores: STORES.map(({ name, sells }) => ({ name, sells })),
+    });
+  }
+  if (input.action === "approve") {
+    const { changed, error } = await approveOrder(me, input.order_id);
+    if (error) return refuse(error);
+    return changed ? NextResponse.json({ approved: true }) : refuse("That order is not waiting for an OK.", 409);
+  }
+  if (input.action === "deliver") {
+    const { error } = await deliverOrder(me, input.order_id);
+    return error ? refuse(error, 409) : NextResponse.json({ delivered: true });
+  }
+
+  const { data: job } = await me.db.from("projects").select("name").eq("id", input.order.projectId).maybeSingle();
+  if (!job) return refuse("No job with that id.", 404);
+  const itemIds = [...new Set(input.order.draft.items.map((i) => i.itemId).filter((v): v is string => !!v))];
+  if (itemIds.length) {
+    const { data: found } = await me.db.from("warehouse_items").select("id").in("id", itemIds);
+    if (found?.length !== itemIds.length) return refuse("One of those item ids is not in the shop list.", 404);
+  }
+  for (const path of new Set(input.order.draft.items.map((i) => i.photoPath).filter((v): v is string => !!v))) {
+    const file = /^material-orders\/([\w.-]+)$/.exec(path)?.[1];
+    const { data: found } = file
+      ? await me.db.storage.from("field-captures").list("material-orders", { search: file, limit: 1 })
+      : { data: null };
+    if (!found?.some((f) => f.name === file)) return refuse("One of the pictures has not been uploaded yet.");
+  }
+
+  if (input.action === "create") {
+    const { error, ...saved } = await saveOrder(me, input.order);
+    return error ? refuse(error, 500) : NextResponse.json({ ...saved, job: job.name });
+  }
+  const plan = await planOrder(me, input.order);
+  if (!plan.lines) return refuse(plan.error, 500);
+  return NextResponse.json({
+    job: job.name,
+    waitingOnPm: plan.waitingOnPm,
+    lines: plan.lines.map((l) => ({
+      item: l.item_name, quantity: l.quantity, unit: l.unit,
+      from: l.item_id ? "Penney shop" : l.store_name ?? "Rick picks the store",
+      picture: l.photo_path ? "photo" : l.kind, ...(l.notes ? { note: l.notes } : {}),
+    })),
+    stores: STORES.map(({ name, sells }) => ({ name, sells })),
+  });
+}
