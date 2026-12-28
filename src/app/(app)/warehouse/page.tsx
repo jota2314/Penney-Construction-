@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
 import { Header } from "@/components/layout/header";
+import Link from "next/link";
+import { Mic, Truck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { canUseTalkToOrder } from "@/lib/materials/access";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -17,7 +21,7 @@ import { loadWarehouseSnapshot, warehouseIntelligenceAccess } from "@/lib/wareho
 export const metadata: Metadata = { title: "Warehouse | Penney Construction" };
 
 export default async function WarehousePage() {
-  await requireAuth();
+  const user = await requireAuth();
   const supabase = await createClient();
   const intelligencePromise = warehouseIntelligenceAccess().then(async access => {
     if (!access) return null;
@@ -38,6 +42,12 @@ export default async function WarehousePage() {
     <>
       <Header title="Warehouse" backHref="/command-center" />
       <div className="flex flex-1 flex-col gap-4 sm:gap-6 p-4 sm:p-6 overflow-auto">
+        {canUseTalkToOrder(user.realProfile?.email) && (
+          <div className="flex flex-wrap gap-2">
+            <Button asChild size="lg"><Link href="/warehouse/order"><Mic className="mr-2 h-5 w-5" />Talk to order</Link></Button>
+            <Button asChild size="lg" variant="outline"><Link href="/warehouse/run"><Truck className="mr-2 h-5 w-5" />Rick&apos;s Run</Link></Button>
+          </div>
+        )}
         {intelligence && <WarehouseIntelligence {...intelligence} thumbUrls={thumbUrls} />}
         <WarehouseDashboard
           items={items}

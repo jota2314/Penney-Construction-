@@ -1,0 +1,123 @@
+/** Shared shapes for Talk to Order (crew and PMs) and Rick's Run (warehouse). */
+
+export const MATERIAL_KINDS = [
+  "sheet", "board", "lumber", "fastener", "bucket", "bag", "roll", "pipe", "wire",
+  "tile", "tube", "paint", "door", "window", "tool", "hardware", "safety", "other",
+] as const;
+export type MaterialKind = (typeof MATERIAL_KINDS)[number];
+
+export function toKind(value: string | null | undefined): MaterialKind {
+  return (MATERIAL_KINDS as readonly string[]).includes(value ?? "")
+    ? (value as MaterialKind)
+    : "other";
+}
+
+export interface DraftItem {
+  /** Stable across turns, so a card keeps its place and its photo. */
+  key: string;
+  itemId: string | null;
+  name: string;
+  detail: string;
+  qty: number;
+  unit: string;
+  kind: MaterialKind;
+  /** On the shelf right now for this catalog item. 0 for anything we buy. */
+  inShop: number;
+  /** Where the part we do not have gets bought. null = Rick picks. */
+  store: string | null;
+  note: string | null;
+  /** The warehouse's own picture. */
+  thumbUrl: string | null;
+  /** field-captures path of the photo the crew took. */
+  photoPath: string | null;
+  /** Local preview of that photo. Never saved. */
+  photoPreview?: string | null;
+}
+
+export interface Suggestion {
+  name: string;
+  detail: string;
+  qty: number;
+  unit: string;
+  kind: MaterialKind;
+  why: string;
+}
+
+export interface OrderDraft {
+  items: DraftItem[];
+  neededBy: string | null;
+  urgent: boolean;
+  dropOff: string | null;
+}
+
+export interface TalkTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface TalkRequest {
+  projectId: string | null;
+  turns: TalkTurn[];
+  said: string;
+  draft: OrderDraft;
+  photo: { mediaType: string; data: string; path: string | null } | null;
+}
+
+export interface TalkReply {
+  say: string;
+  readyToSend: boolean;
+  draft: OrderDraft;
+  suggestions: Suggestion[];
+  /** Set when they named a different job out loud. */
+  projectId: string | null;
+}
+
+export interface JobOption {
+  id: string;
+  name: string;
+  project_number: string;
+  /** Next few schedule steps, soonest first. */
+  upcoming: { name: string; start: string }[];
+}
+
+export type RunLineStatus = "loaded" | "short" | null;
+
+export interface RunLine {
+  id: string;
+  orderId: string;
+  name: string;
+  note: string | null;
+  qty: number;
+  unit: string;
+  kind: MaterialKind;
+  source: "shop" | "store";
+  store: string | null;
+  bin: string | null;
+  imageUrl: string | null;
+  status: RunLineStatus;
+}
+
+export interface RunOrder {
+  id: string;
+  number: string;
+  job: string;
+  address: string | null;
+  requestedBy: string;
+  neededBy: string | null;
+  urgent: boolean;
+  dropOff: string | null;
+  said: string | null;
+  status: "pending" | "approved" | "ready";
+  lines: RunLine[];
+}
+
+/** How many of a line come off our shelf and how many get bought. */
+export function splitLine(qty: number, inShop: number): { shop: number; buy: number } {
+  const shop = Math.max(0, Math.min(qty, inShop));
+  return { shop, buy: Math.max(0, qty - shop) };
+}
+
+/** Anything to buy waits for a PM, unless a PM or the office is the one asking. */
+export function needsPmApproval(requesterRole: string | null | undefined, buysAnything: boolean): boolean {
+  return buysAnything && (!requesterRole || requesterRole === "field");
+}

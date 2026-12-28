@@ -1,0 +1,112 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { isInternalJob } from "@/lib/crew/crew-visibility";
+import { crewToday } from "@/lib/crew/schedule-dates";
+import { signWarehouseThumbs } from "@/lib/warehouse/photo-urls";
+import type { CatalogRow } from "./talk";
+import { toKind, type JobOption, type RunOrder } from "./types";
+
+/**
+ * Schedule rows the crew must never see (money) or that need nothing from Rick.
+ * Payment draws live on the same schedule as the work.
+ */
+export function isMaterialStep(name: string): boolean {
+  return !/[$]|payment|\bdraws?\b|deposit|invoice|\bbill(ing)?\b|contract|change order|\bCO\b|allowance/i.test(name)
+    && !/\bplan\b|whiteboard|dumpster|jiffy|restroom|toilet rental|protection|inspection|walk ?through|meeting|clean|substantial completion|^delivery|^order\b|delivery \(/i.test(name)
+    // The sub on these brings the material.
+    && !/electric|plumb|hvac|gutter|shower glass|countertop|plasterer/i.test(name);
+}
+
+/** Active jobs with their next few schedule steps, so the order can look ahead. */
+export async function loadJobs(supabase: SupabaseClient): Promise<JobOption[]> {
+  const today = crewToday();
+  const until = new Date(`${today}T12:00:00Z`);
+  until.setUTCDate(until.getUTCDate() + 14);
+  const [{ data: jobs, error }, { data: phases }] = await Promise.all([
+    supabase.from("projects").select("id, name, project_number, is_overhead")
+      .in("status", ["contracted", "in_progress"]).order("name"),
+    supabase.from("schedule_phases").select("project_id, name, start_date, status")
+      .gt("start_date", today).lte("start_date", until.toISOString().slice(0, 10))
+      .neq("status", "completed").order("start_date").limit(500),
+  ]);
+  if (error) throw new Error("Jobs could not load");
+  return (jobs ?? []).filter((j) => !isInternalJob(j)).map((j) => {
+    const names = new Set<string>();
+    const upcoming = (phases ?? [])
+      .filter((p) => p.project_id === j.id && isMaterialStep(p.name))
+      .filter((p) => !names.has(p.name) && names.add(p.name))
+      .slice(0, 4)
+      .map((p) => ({ name: p.name as string, start: p.start_date as string }));
+    return { id: j.id, name: j.name, project_number: j.project_number, upcoming };
+  });
+}
+
+export async function loadCatalog(
+  supabase: SupabaseClient,
+): Promise<{ catalog: CatalogRow[]; thumbs: Record<string, string> }> {
+  const { data, error } = await supabase.from("warehouse_items")
+    .select("id, name, category, unit, quantity_on_hand, vendor, photo_path, photo_thumb_path")
+    .eq("is_active", true).limit(1000);
+  if (error) throw new Error("The shop catalog could not load");
+  const rows = data ?? [];
+  const thumbs = await signWarehouseThumbs(supabase, rows.filter((r) => r.photo_path || r.photo_thumb_path)).catch(() => ({}));
+  return { catalog: rows as CatalogRow[], thumbs };
+}
+
+/** Every order Rick still has to deal with, with a picture for each line that has one. */
+export async function loadRun(supabase: SupabaseClient): Promise<RunOrder[]> {
+  const { data, error } = await supabase.from("material_orders")
+    .select("*, projects(name, address, city), material_order_items(*)")
+    .in("status", ["pending", "approved", "ready"])
+    .order("needed_by", { ascending: true, nullsFirst: false }).order("created_at").limit(100);
+  if (error) throw new Error("Orders could not load");
+  const orders = data ?? [];
+  type Line = {
+    id: string; item_id: string | null; catalog_item_id: string | null; item_name: string; quantity: number;
+    unit: string; notes: string | null; kind: string | null; store_name: string | null; photo_path: string | null;
+    run_status: "loaded" | "short" | null; created_at: string;
+  };
+  const lines = orders.flatMap((o) => o.material_order_items as Line[]);
+  const itemIds = [...new Set(lines.map((l) => l.item_id ?? l.catalog_item_id).filter((v): v is string => !!v))];
+  const photoPaths = [...new Set(lines.map((l) => l.photo_path).filter((v): v is string => !!v))];
+  const [{ data: items }, { data: signed }] = await Promise.all([
+    itemIds.length
+      ? supabase.from("warehouse_items").select("id, location, photo_path, photo_thumb_path").in("id", itemIds)
+      : Promise.resolve({ data: [] }),
+    photoPaths.length
+      ? supabase.storage.from("field-captures").createSignedUrls(photoPaths, 60 * 60 * 12)
+      : Promise.resolve({ data: [] }),
+  ]);
+  const thumbs = await signWarehouseThumbs(supabase, items ?? []).catch(() => ({} as Record<string, string>));
+  const bins = new Map((items ?? []).map((i) => [i.id, i.location as string | null]));
+  const photos = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]));
+
+  return orders.map((o) => ({
+    id: o.id,
+    number: o.order_number,
+    job: o.projects?.name ?? "No job",
+    address: [o.projects?.address, o.projects?.city].filter(Boolean).join(", ") || null,
+    requestedBy: o.requested_by_name ?? "Unknown",
+    neededBy: o.needed_by,
+    urgent: o.priority === "urgent",
+    dropOff: o.drop_off ?? o.notes ?? null,
+    said: o.spoken_text,
+    status: o.status,
+    lines: (o.material_order_items as Line[])
+      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+      .map((l) => ({
+        id: l.id,
+        orderId: o.id,
+        name: l.item_name,
+        note: l.notes,
+        qty: Number(l.quantity),
+        unit: l.unit,
+        kind: toKind(l.kind),
+        source: l.item_id ? "shop" as const : "store" as const,
+        store: l.store_name,
+        bin: l.item_id ? bins.get(l.item_id) ?? null : null,
+        imageUrl: (l.photo_path && photos.get(l.photo_path)) || thumbs[l.item_id ?? l.catalog_item_id ?? ""] || null,
+        status: l.run_status,
+      })),
+  }));
+}
