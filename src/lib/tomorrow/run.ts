@@ -102,19 +102,19 @@ function groupAsks(rows: { job: string; pmId: string | null; proposal: Proposal 
 }
 
 /** One alert per PM covering all their jobs. A PM with no phone alerts on gets an email instead. */
-async function deliverAsks(admin: Admin, asks: Ask[], workDate: string, reminder: boolean, senderId: string) {
+async function deliverAsks(admin: Admin, asks: Ask[], workDate: string, senderId: string) {
   if (!canSend()) return { alerted: 0, emailed: 0 };
   const label = dayLabel(workDate);
   let alerted = 0;
   let emailed = 0;
   let failed = 0;
   for (const ask of asks) {
-    const notice = askNotice(label, ask.jobs, reminder);
+    const notice = askNotice(label, ask.jobs);
     const { data: added, error } = await admin.from("app_notifications").upsert(
       {
         recipient_profile_id: ask.to.id, kind: "post", title: notice.title.slice(0, 200), body: notice.body.slice(0, 500),
         url: TOMORROW_PATH, source_type: "schedule_checkin",
-        source_id: keyUuid(`schedule_checkin:${workDate}:${reminder ? "remind" : "ask"}`),
+        source_id: keyUuid(`schedule_checkin:${workDate}:ask`),
       },
       { onConflict: "recipient_profile_id,source_type,source_id", ignoreDuplicates: true },
     ).select("id");
@@ -163,13 +163,13 @@ async function ask(admin: Admin, today: string, workDate: string, mode: Tomorrow
   const open = rows.filter((r) => r.status === "pending");
   const sent = await deliverAsks(admin, groupAsks(open.map((r) => ({
     job: shortJobName(r.projects?.name ?? "Job"), pmId: r.pm_profile_id, proposal: r.proposal,
-  })), mode, who), workDate, false, who.jorge.id);
+  })), mode, who), workDate, who.jorge.id);
   return { jobs: rows.length, ...sent };
 }
 
-/** 7:30: take in EODs that landed since the ask, then nudge whoever hasn't answered. */
-async function remind(admin: Admin, today: string, workDate: string, mode: TomorrowMode, askedAt: string) {
-  const pending = (await loadCheckins(admin, workDate)).filter((r) => r.status === "pending" && needsAnswer(r.proposal));
+/** 7:30: take in EODs that landed since the ask. A late EOD can answer the question; nobody is asked twice. */
+async function takeLateReports(admin: Admin, today: string, workDate: string, askedAt: string) {
+  const pending = (await loadCheckins(admin, workDate)).filter((r) => r.status === "pending");
   if (!pending.length) return { pending: 0 };
   const { count, error } = await admin.from("daily_logs").select("id", { count: "exact", head: true })
     .in("project_id", pending.map((r) => r.project_id))
@@ -189,12 +189,7 @@ async function remind(admin: Admin, today: string, workDate: string, mode: Tomor
       }
     }
   }
-  const who = await people(admin);
-  const open = (await loadCheckins(admin, workDate)).filter((r) => r.status === "pending");
-  const sent = await deliverAsks(admin, groupAsks(open.map((r) => ({
-    job: shortJobName(r.projects?.name ?? "Job"), pmId: r.pm_profile_id, proposal: r.proposal,
-  })), mode, who), workDate, true, who.jorge.id);
-  return { pending: open.length, ...sent };
+  return { pending: pending.length, late: count ?? 0 };
 }
 
 const officeList = (mode: TomorrowMode) => (mode === "team" ? OFFICE_EMAILS : [JORGE_EMAIL]);
@@ -243,7 +238,7 @@ export async function runTomorrowSchedule(admin: Admin, now: Date) {
   try {
     const askedAt = runs?.find((r) => r.step === "ask")?.created_at as string | undefined;
     const result = step === "ask" ? await ask(admin, today, workDate, mode)
-      : step === "remind" ? await remind(admin, today, workDate, mode, askedAt ?? now.toISOString())
+      : step === "remind" ? await takeLateReports(admin, today, workDate, askedAt ?? now.toISOString())
       : await office(admin, workDate, mode);
     return { workDate, step, mode, ...result };
   } catch (e) {
@@ -260,7 +255,7 @@ export async function previewTomorrow(admin: Admin, today: string) {
   const label = dayLabel(workDate);
   return {
     today, workDate, usedAi, jobs,
-    asks: groupAsks(jobs, "team", who).map((a) => ({ to: a.to.full_name, notice: askNotice(label, a.jobs, false) })),
+    asks: groupAsks(jobs, "team", who).map((a) => ({ to: a.to.full_name, notice: askNotice(label, a.jobs) })),
     officeEmail: officeEmail(label, jobs.map((j) => ({
       job: j.job, pm: j.pmId ? firstName(who.byId.get(j.pmId)) : "no PM", status: "pending" as const,
       proposal: j.proposal, before: j.before, final: null,

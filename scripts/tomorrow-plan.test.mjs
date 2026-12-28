@@ -11,7 +11,7 @@ const load = (path) => {
   }).outputText)(m, m.exports);
   return m.exports;
 };
-const { nextWorkday, stepDue, describeChanges, officeEmail, askEmail, askNotice, tidy } = load("src/lib/tomorrow/plan.ts");
+const { needsAnswer, nextWorkday, stepDue, describeChanges, officeEmail, askEmail, askNotice, tidy } = load("src/lib/tomorrow/plan.ts");
 const { tomorrowForCrew } = load("src/lib/tomorrow/crew.ts");
 const { addDays, weekdayOf } = load("src/lib/sub-portal/et-day.ts");
 const { holidaysBetween } = load("src/lib/board/holidays.ts");
@@ -58,7 +58,7 @@ test("a person going from one job to another is one move", () => {
 
 test("added, taken off, and nobody there all show; an unanswered job changes nothing", () => {
   assert.deepEqual(describeChanges([
-    line("Breen", { final: { work: "Frame", people: [wayne] } }),
+    line("Breen", { before: [{ ...wayne, id: "s", name: "Steven" }], final: { work: "Frame", people: [{ ...wayne, id: "s", name: "Steven" }, wayne] } }),
     line("Rand", { status: "no_work", before: [dylan], final: null }),
     line("Haight", { status: "pending", before: [{ ...wayne, id: "x", name: "Steven" }], final: null }),
   ]), ["Wayne added to Breen.", "Dylan is off Rand."]);
@@ -73,15 +73,26 @@ test("the office email puts changes first and says what nobody confirmed", () =>
   assert.equal(mail.subject, "Schedule for Tuesday, Dec 29");
   assert.ok(mail.body.indexOf("Changes") < mail.body.indexOf("<b>Set</b>"));
   assert.match(mail.body, /<b>Breen:<\/b> Frame &lt;north&gt; wall\. Wayne\./);
-  assert.match(mail.body, /Not confirmed by PM<\/b>\n<b>Rand \(Howie\):<\/b> Paint\. Dylan\./);
+  assert.match(mail.body, /Still open<\/b>\n<b>Rand \(Howie\):<\/b> Paint\. Dylan\./);
   assert.match(mail.body, /Nobody there:<\/b> Haight/);
   assert.doesNotMatch(mail.body, /[—–]/);
+});
+
+test("what the EOD already answers is set, not asked, and is not listed twice", () => {
+  const settled = prop({ settled: true, people: [wayne] });
+  assert.equal(needsAnswer(settled), false);
+  assert.equal(needsAnswer(prop()), true);
+  assert.equal(needsAnswer(prop({ status: "unknown", settled: true })), true);
+  const { body } = officeEmail("Tue", [line("Breen", { status: "pending", final: null, proposal: settled })], "u");
+  assert.doesNotMatch(body, /Changes/);
+  assert.match(body, /<b>Set<\/b>\n<b>Breen:<\/b> Frame wall\. Wayne\./);
+  assert.doesNotMatch(body, /Still open/);
 });
 
 test("a job with nothing planned is listed, not chased", () => {
   const { body } = officeEmail("Tue", [line("Puleo", { status: "pending", final: null, proposal: prop({ status: "none", work: "" }) })], "u");
   assert.match(body, /Nothing planned:<\/b> Puleo/);
-  assert.doesNotMatch(body, /Not confirmed/);
+  assert.doesNotMatch(body, /Still open/);
 });
 
 test("no changes means no Changes heading", () => {
@@ -90,10 +101,10 @@ test("no changes means no Changes heading", () => {
 
 test("the alert fits the notice limits with many jobs and says how many are left", () => {
   const jobs = Array.from({ length: 12 }, (_, i) => ({ job: `Job number ${i}`, proposal: prop({ work: "x".repeat(100) }) }));
-  const n = askNotice("Tuesday, Dec 29", jobs, false);
+  const n = askNotice("Tuesday, Dec 29", jobs);
   assert.ok(n.body.length <= 500 && n.title.length <= 200);
   assert.match(n.body, /and \d+ more$/);
-  assert.match(askNotice("Tue", jobs.slice(0, 1), true).title, /^Still need 1 job for/);
+  assert.equal(askNotice("Tue", jobs.slice(0, 1)).title, "Tue: 1 job missing something");
   assert.match(askEmail("Howie", "Tue", jobs.slice(0, 1), "u").body, /^Hi Howie,/);
 });
 

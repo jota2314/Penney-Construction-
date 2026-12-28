@@ -14,11 +14,13 @@ export interface Proposal {
   status: "work" | "none" | "unknown";
   work: string;
   people: PlanPerson[];
+  /** The EODs or the week plan already answer it, so nobody is asked again (Jorge 12/28: no double work). */
+  settled?: boolean;
   /** One line on where it came from: "Dylan's EOD: north wall half framed". */
   why: string;
 }
-/** A job with nothing planned is listed, not asked about. */
-export const needsAnswer = (p: Proposal) => p.status !== "none";
+/** Ask only about a gap: not what the field already wrote down, and not a job with nothing planned. */
+export const needsAnswer = (p: Proposal) => p.status !== "none" && !(p.status === "work" && p.settled);
 
 export interface FinalPlan {
   work: string;
@@ -67,7 +69,7 @@ const LAST = 22 * 60;
 
 /**
  * The one step to run now, or null. EODs land by about 6 PM, so: ask from 6:15,
- * one reminder from 7:30, the office email from 8:00. A missed or failed run is
+ * take in late EODs from 7:30 without asking again, the office email from 8:00. A missed or failed run is
  * picked up by the next tick; nothing starts after 10 PM.
  */
 export function stepDue(minute: number, done: ReadonlySet<Step>): Step | null {
@@ -85,27 +87,35 @@ export function without(a: PlanPerson[], b: PlanPerson[]): PlanPerson[] {
   return a.filter((p) => !have.has(personKey(p)));
 }
 
+const isSettled = (l: JobLine) => l.status === "pending" && l.proposal.status === "work" && !!l.proposal.settled;
+const isOpen = (l: JobLine) => l.status === "pending" && !isSettled(l);
+/** The plan in force: the PM's answer, or what the field already wrote. */
+const agreed = (l: JobLine): FinalPlan | null =>
+  l.status === "confirmed" ? l.final : isSettled(l) ? l.proposal : null;
+
 /**
  * What the confirmed plans changed from what the board had. Somebody taken off
  * one job and put on another reads as one move. Pending jobs change nothing.
  */
 export function describeChanges(lines: JobLine[]): string[] {
   const off = new Map<string, string>();
-  const on: { person: PlanPerson; job: string }[] = [];
+  const on: { person: PlanPerson; job: string; hadCrew: boolean }[] = [];
   const out: string[] = [];
   for (const l of lines) {
-    if (l.status === "pending") continue;
-    const after = l.status === "confirmed" ? (l.final?.people ?? []) : [];
+    if (isOpen(l)) continue;
+    const after = agreed(l)?.people ?? [];
     for (const p of without(l.before, after)) off.set(personKey(p), l.job);
-    for (const person of without(after, l.before)) on.push({ person, job: l.job });
+    for (const person of without(after, l.before)) on.push({ person, job: l.job, hadCrew: l.before.length > 0 });
   }
-  for (const { person, job } of on) {
+  for (const { person, job, hadCrew } of on) {
     const from = off.get(personKey(person));
     off.delete(personKey(person));
+    // The board had nobody there: that is the plan itself, already listed under Set.
+    if (!from && !hadCrew) continue;
     out.push(from ? `${person.name} moves from ${from} to ${job}.` : `${person.name} added to ${job}.`);
   }
   for (const l of lines) {
-    if (l.status === "pending") continue;
+    if (isOpen(l)) continue;
     for (const p of l.before) {
       if (off.get(personKey(p)) === l.job) out.push(`${p.name} is off ${l.job}.`);
     }
@@ -132,16 +142,16 @@ const jobRow = (job: string, text: string) => `<b>${escapeHtml(job)}:</b> ${esca
 /** The 8 PM office email. Changes first, then every job, then what nobody confirmed. */
 export function officeEmail(dayLabel: string, lines: JobLine[], url: string): { subject: string; body: string } {
   const changes = describeChanges(lines);
-  const set = lines.filter((l) => l.status === "confirmed" && l.final);
+  const set = lines.filter((l) => agreed(l));
   const off = lines.filter((l) => l.status === "no_work");
   const open = lines.filter((l) => l.status === "pending" && needsAnswer(l.proposal));
-  const quiet = lines.filter((l) => l.status === "pending" && !needsAnswer(l.proposal));
+  const quiet = lines.filter((l) => l.status === "pending" && l.proposal.status === "none");
   const block = (title: string, rows: string[]) => (rows.length ? `<b>${title}</b>\n${rows.join("\n")}` : "");
   const body = [
     block("Changes", changes.map(escapeHtml)),
-    block("Set", set.map((l) => jobRow(l.job, planText(l.final!)))),
+    block("Set", set.map((l) => jobRow(l.job, planText(agreed(l)!)))),
     off.length ? `<b>Nobody there:</b> ${escapeHtml(off.map((l) => l.job).join(", "))}` : "",
-    block("Not confirmed by PM", open.map((l) => jobRow(`${l.job} (${l.pm})`, proposalText(l.proposal)))),
+    block("Still open", open.map((l) => jobRow(`${l.job} (${l.pm})`, proposalText(l.proposal)))),
     quiet.length ? `<b>Nothing planned:</b> ${escapeHtml(quiet.map((l) => l.job).join(", "))}` : "",
     `<a href="${escapeHtml(url)}">Open it in the app</a>`,
   ].filter(Boolean).join("\n\n");
@@ -153,22 +163,22 @@ export function askEmail(
   firstName: string, dayLabel: string, jobs: { job: string; proposal: Proposal }[], url: string,
 ): { subject: string; body: string } {
   return {
-    subject: `What's happening ${dayLabel}?`,
+    subject: `${dayLabel}: what's missing`,
     body: [
       `Hi ${escapeHtml(firstName)},`,
-      `Is this right for ${escapeHtml(dayLabel)}?`,
-      jobs.map((j) => jobRow(j.job, proposalText(j.proposal))).join("\n"),
-      `<a href="${escapeHtml(url)}">Say yes or change it</a>`,
+      `The EODs cover the rest. These still need an answer for ${escapeHtml(dayLabel)}:`,
+      jobs.map((j) => jobRow(j.job, j.proposal.why || proposalText(j.proposal))).join("\n"),
+      `<a href="${escapeHtml(url)}">Answer here</a>`,
     ].join("\n\n"),
   };
 }
 
 /** The phone alert: "Breen: frame north wall. Wayne, Dylan." one job per line. */
-export function askNotice(dayLabel: string, jobs: { job: string; proposal: Proposal }[], reminder: boolean) {
+export function askNotice(dayLabel: string, jobs: { job: string; proposal: Proposal }[]) {
   const count = `${jobs.length} job${jobs.length === 1 ? "" : "s"}`;
   return {
-    title: reminder ? `Still need ${count} for ${dayLabel}` : `What's happening ${dayLabel}? ${count} to confirm`,
-    body: tidyLines(jobs.map((j) => `${j.job}: ${proposalText(j.proposal)}`), 480),
+    title: `${dayLabel}: ${count} missing something`,
+    body: tidyLines(jobs.map((j) => `${j.job}: ${j.proposal.why || proposalText(j.proposal)}`), 480),
   };
 }
 

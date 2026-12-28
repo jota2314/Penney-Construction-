@@ -144,7 +144,7 @@ export async function answerTomorrow(input: z.infer<typeof answerSchema>): Promi
   if (saveError) return { error: saveError.message };
 
   const text = parsed.data.working ? planText({ work, people }) : "Nobody there.";
-  const had = row.status === "pending" ? null : row.status === "no_work" ? "Nobody there." : planText(row.final_plan ?? { work: "", people: [] });
+  const had = row.status === "pending" ? (row.proposal.settled ? planText(row.proposal) : null) : row.status === "no_work" ? "Nobody there." : planText(row.final_plan ?? { work: "", people: [] });
   if (text !== had) {
     try {
       await sendLateChange(admin, row, text);

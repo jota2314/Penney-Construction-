@@ -9,16 +9,18 @@ import { answerTomorrow, type TomorrowData, type TomorrowJob } from "@/lib/actio
 import { needsAnswer, personKey, WORK_MAX, type PlanPerson } from "@/lib/tomorrow/plan";
 
 export function TomorrowCheckin({ data }: { data: TomorrowData }) {
-  const quiet = data.jobs.filter((j) => j.status === "pending" && !needsAnswer(j.proposal));
+  const quiet = data.jobs.filter((j) => j.status === "pending" && j.proposal.status === "none");
   const main = data.jobs.filter((j) => !quiet.includes(j));
-  const left = main.filter((j) => j.status === "pending").length;
+  const open = main.filter((j) => j.status === "pending" && needsAnswer(j.proposal));
+  const set = main.filter((j) => !open.includes(j));
+  const left = open.length;
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-3">
       <div>
         <h1 className="text-xl font-semibold">{data.label}</h1>
         <p className="text-sm text-muted-foreground">
           {!data.on ? "The evening plan isn't turned on yet." : !data.jobs.length ? "The plan shows up here after 6:15 PM, once the EODs are in."
-            : left ? `${left} of ${main.length} jobs to confirm` : "Every job is set."}
+            : left ? `${left} ${left === 1 ? "job is" : "jobs are"} missing something` : "Every job is set."}
         </p>
       </div>
       {data.trial && data.jobs.length > 0 && (
@@ -26,7 +28,7 @@ export function TomorrowCheckin({ data }: { data: TomorrowData }) {
           Trial run. Answers are saved here but don&apos;t change the Job Board.
         </p>
       )}
-      {main.map((j) => <JobCard key={j.id} job={j} crew={data.crew} />)}
+      {[...open, ...set].map((j) => <JobCard key={j.id} job={j} crew={data.crew} />)}
       {quiet.length > 0 && (
         <>
           <h2 className="mt-3 font-semibold">Nothing planned</h2>
@@ -48,7 +50,8 @@ function JobCard({ job, crew }: { job: TomorrowJob; crew: PlanPerson[] }) {
   const [people, setPeople] = useState<PlanPerson[]>(shown.people);
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
   const pending = job.status === "pending";
-  const quiet = pending && !needsAnswer(job.proposal);
+  const quiet = pending && job.proposal.status === "none";
+  const asking = pending && needsAnswer(job.proposal);
 
   const save = (answer: { working: boolean; work: string; people: PlanPerson[] }) => start(async () => {
     setMessage(null);
@@ -73,9 +76,9 @@ function JobCard({ job, crew }: { job: TomorrowJob; crew: PlanPerson[] }) {
     <section aria-label={job.job} className="rounded-xl border bg-card p-4">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-semibold">{job.job}</h2>
-        {pending ? !job.mine && job.pm && <span className="text-xs text-muted-foreground">{job.pm}</span> : (
+        {asking || quiet ? !job.mine && job.pm && <span className="text-xs text-muted-foreground">{job.pm}</span> : (
           <span className="flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-            <Check className="h-3.5 w-3.5" aria-hidden /> Set
+            <Check className="h-3.5 w-3.5" aria-hidden /> {pending ? "From the field" : "Set"}
           </span>
         )}
       </div>
@@ -113,7 +116,7 @@ function JobCard({ job, crew }: { job: TomorrowJob; crew: PlanPerson[] }) {
           {!off && shown.work && shown.people.length > 0 && <p className="text-sm font-medium">{names(shown.people)}</p>}
           {pending && job.proposal.why && <p className="mt-1.5 text-xs text-muted-foreground">{job.proposal.why}</p>}
           <div className="mt-3 flex gap-2">
-            {pending && !quiet && (
+            {asking && (
               <Button className="h-11 flex-1" disabled={saving}
                 onClick={() => save({ working: true, work: shown.work || "Working", people: shown.people })}>
                 {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Yes
