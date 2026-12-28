@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { NAV_GROUPS } from "@/lib/constants/nav-items";
+import { NAV_GROUPS, isNavActive } from "@/lib/constants/nav-items";
 import { canAccessPath } from "@/lib/auth/role-access";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-inset";
 
@@ -60,7 +60,7 @@ export function MobileBottomNav({
                   </p>
                 )}
                 {group.items.map((item) => {
-                  const active = isActive(item.url);
+                  const active = item.url === "/command-center" ? isActive(item.url) : isNavActive(pathname, item.url);
                   return (
                     <Link
                       key={item.url}

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { HardHat, Clock, FolderOpen, User, Sparkles, Warehouse, MapPinned } from "lucide-react";
+import { HardHat, Clock, Mic, FolderOpen, User, Sparkles, Warehouse, MapPinned } from "lucide-react";
 import { cn } from "@/lib/utils";
 import dynamic from "next/dynamic";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-inset";
@@ -14,11 +14,12 @@ const AIChatPanel = dynamic(
   { ssr: false }
 );
 
-/** What a carpenter sees: the job they're on, their hours, the job folder. */
+/** What a carpenter sees: the job they're on, their hours, ordering material, the job folder. */
 const CREW_TABS = [
   { title: "Projects", url: "/crew", icon: HardHat, exact: true },
   { title: "Time Log", url: "/crew/time-log", icon: Clock, exact: false },
-  { title: "Job Folder", url: "/crew/folder", icon: FolderOpen, exact: false },
+  { title: "Order", url: "/crew/materials", icon: Mic, exact: false },
+  { title: "Folder", url: "/crew/folder", icon: FolderOpen, exact: false },
   { title: "Profile", url: "/crew/profile", icon: User, exact: false },
 ];
 
@@ -68,8 +69,9 @@ export function CrewBottomNav({ isRunner = false }: { isRunner?: boolean }) {
           <Sparkles className="h-6 w-6" />
         </button>
 
-        {/* 5 columns: two tabs, an empty center slot under the FAB, two tabs */}
-        <div className="grid grid-cols-5 items-center px-2 h-[72px]">
+        {/* Two tabs, an empty center slot under the FAB, then the rest */}
+        <div className={cn("grid items-center px-1 h-[72px]", TABS.length > 4
+          ? "grid-cols-[repeat(2,minmax(0,3fr))_64px_repeat(3,minmax(0,2fr))]" : "grid-cols-5")}>
           {TABS.map((tab, i) => {
             const active = isActive(tab.url, tab.exact);
             return (

@@ -1,11 +1,11 @@
 /**
- * Who sees Talk to Order. Jorge tries it alone first (12/28); add emails, or
- * set OPEN_TO_ALL, to roll it out.
+ * Who sees Talk to Order. Open to everyone since 12/28 on Jorge's OK. Set
+ * OPEN_TO_ALL back to false to pull it back to Jorge.
  */
-const OPEN_TO_ALL = false;
+const OPEN_TO_ALL = true;
 const EARLY_ACCESS = new Set(["jbetancur@penneyconstructioninc.com"]);
 
-/** Where Rick's alert opens. Until he has Rick's Run, that is the order page he already uses. */
+/** Where Rick's alert opens. Without Rick's Run, that is the plain order page. */
 export function warehouseAlertUrl(orderId: string): string {
   return OPEN_TO_ALL ? "/warehouse/run" : `/warehouse/orders/${orderId}`;
 }

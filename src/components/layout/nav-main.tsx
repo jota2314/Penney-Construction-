@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { NavGroup } from "@/lib/constants/nav-items";
+import { isNavActive, type NavGroup } from "@/lib/constants/nav-items";
 import { Badge } from "@/components/ui/badge";
 import {
   SidebarGroup,
@@ -32,7 +32,7 @@ export function NavMain({ groups }: { groups: NavGroup[] }) {
                   <SidebarMenuItem key={item.title}>
                     <SidebarMenuButton
                       asChild
-                      isActive={pathname.startsWith(item.url)}
+                      isActive={isNavActive(pathname, item.url)}
                       className={item.comingSoon ? "opacity-50" : undefined}
                     >
                       <Link href={item.url}>

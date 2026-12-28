@@ -11,6 +11,7 @@ import {
   Receipt,
   Settings,
   ClipboardCheck,
+  Truck,
   Warehouse,
   Clock,
   Bot,
@@ -61,6 +62,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { title: "Job Board", url: "/board", icon: Table2 },
       { title: "Meetings", url: "/meetings", icon: Mic },
       { title: "Walkthroughs", url: "/walkthroughs", icon: ClipboardCheck },
+      { title: "Order Materials", url: "/warehouse/order", icon: Mic },
+      { title: "Rick's Run", url: "/warehouse/run", icon: Truck },
       { title: "Warehouse", url: "/warehouse", icon: Warehouse },
     ],
   },
@@ -98,3 +101,11 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
 ];
+
+/** These two sit under /warehouse but have their own menu entries. */
+const OWN_ENTRY = ["/warehouse/order", "/warehouse/run"];
+
+export function isNavActive(pathname: string, url: string): boolean {
+  if (OWN_ENTRY.includes(url)) return pathname === url;
+  return pathname.startsWith(url) && !(url === "/warehouse" && OWN_ENTRY.includes(pathname));
+}
