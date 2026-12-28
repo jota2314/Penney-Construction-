@@ -30,7 +30,10 @@ export function formatDate(
   date: Date | string,
   format: "short" | "long" = "short"
 ): string {
-  const d = typeof date === "string" ? new Date(date) : date;
+  // A plain day like "2026-12-30" would parse as midnight UTC, the day before here.
+  const d = typeof date === "string"
+    ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T12:00:00` : date)
+    : date;
   return d.toLocaleDateString("en-US", {
     month: format === "long" ? "long" : "short",
     day: "numeric",

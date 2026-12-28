@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { getUser } from "@/lib/auth/get-user";
 import { canManageWarehouse } from "@/lib/auth/role-access";
+import { approveOrder, deliverOrder } from "@/lib/materials/orders";
 import { isWarehousePhotoPathFor } from "@/lib/warehouse/checkouts";
 import { signWarehousePhoto } from "@/lib/warehouse/photo-urls";
 import type {
@@ -659,11 +660,21 @@ export async function updateOrderStatus(
   const user = await getCurrentUser();
   if (!user) return { error: "Not authenticated" };
 
-  const update: Record<string, unknown> = { status };
-  if (status === "approved") {
-    update.approved_by = user.id;
-    update.approved_at = new Date().toISOString();
+  // The same steps Rick's Run and the MCP use, so an OK alerts Rick and a drop
+  // off alerts whoever ordered, whichever screen it is tapped on.
+  if (status === "approved" || status === "delivered") {
+    const me = {
+      db: user.supabase, id: user.id, name: user.name,
+      role: ((await getUser())?.profile?.role as string | undefined) ?? null,
+    };
+    const { error } = await (status === "approved" ? approveOrder : deliverOrder)(me, orderId);
+    if (error) return { error };
+    revalidateWarehouse();
+    revalidatePath(`/warehouse/orders/${orderId}`);
+    return { ok: true };
   }
+
+  const update: Record<string, unknown> = { status };
   if (status === "rejected") {
     update.rejection_reason = rejectionReason?.trim() || null;
   }
