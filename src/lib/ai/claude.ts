@@ -4,9 +4,11 @@ import { createClient } from "@/lib/supabase/server";
 
 /**
  * Get an authenticated Anthropic client.
- * Reads API key from Supabase app_settings first, then env vars.
+ * Reads the API key from env vars first, then Supabase app_settings.
+ * Pass `db` (an admin client) from crons: with nobody signed in, the default
+ * cookie client cannot read app_settings.
  */
-export async function getAnthropicClient(): Promise<Anthropic> {
+export async function getAnthropicClient(db?: SupabaseClient): Promise<Anthropic> {
   // Try env vars first (fastest)
   let apiKey = process.env.CLAUDE_KEY
     || process.env.ANTHROPIC_API_KEY
@@ -14,7 +16,7 @@ export async function getAnthropicClient(): Promise<Anthropic> {
 
   // Fall back to Supabase app_settings
   if (!apiKey) {
-    const supabase = await createClient();
+    const supabase = db ?? (await createClient());
     const { data: setting } = await supabase
       .from("app_settings")
       .select("value")
@@ -82,6 +84,9 @@ export const CLAUDE_OPUS_4_6 = "claude-opus-4-6";
 /** Opus 5.5 — current Opus (grades the PM training test) */
 export const CLAUDE_OPUS_5_5 = "claude-opus-5-5";
 
+/** Opus 5.6 — newest Opus, same price as 5.5 (drafts tomorrow's schedule) */
+export const CLAUDE_OPUS_5_6 = "claude-opus-5-6";
+
 /** Premium model — Opus 4 (smartest, for main AI assistant) */
 export const CLAUDE_OPUS = CLAUDE_OPUS_4_6;
 
@@ -111,6 +116,7 @@ export const CLAUDE_HAIKU = "claude-haiku-4-5-20251001";
 
 // Pricing per million tokens (in cents)
 const MODEL_PRICING: Record<string, { input: number; output: number }> = {
+  "claude-opus-5-6":               { input: 400,  output: 2000 },
   "claude-opus-5-5":               { input: 400,  output: 2000 },
   "claude-opus-4-6":               { input: 1500, output: 7500 },
   "claude-opus-4-0-20250514":      { input: 1500, output: 7500 },

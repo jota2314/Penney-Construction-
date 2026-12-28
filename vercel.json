@@ -43,6 +43,10 @@
     {
       "path": "/api/cron/material-delivery-day",
       "schedule": "30 * * * *"
+    },
+    {
+      "path": "/api/cron/tomorrow-schedule",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

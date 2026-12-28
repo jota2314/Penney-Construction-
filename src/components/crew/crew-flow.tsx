@@ -3,6 +3,8 @@
 import { useState, type CSSProperties } from "react";
 import { scheduleDateLabel } from "@/lib/crew/schedule-dates";
 import { CrewSchedule } from "@/components/crew/crew-schedule";
+import { TomorrowCard } from "@/components/crew/tomorrow-card";
+import type { CrewNextDay } from "@/lib/tomorrow/crew-day";
 import { DailyReportsDue } from "./daily-reports-due";
 import type { PendingDailyReport } from "@/lib/crew/pending-reports";
 import { DailyLogPost } from "@/components/field-feed/daily-log-post";
@@ -22,6 +24,7 @@ export function CrewFlow({
   hours,
   reports,
   reportsUnavailable,
+  nextDay,
 }: {
   firstName: string | null;
   greeting: string;
@@ -32,6 +35,7 @@ export function CrewFlow({
   hours: HoursSummary;
   reports: PendingDailyReport[];
   reportsUnavailable: boolean;
+  nextDay: CrewNextDay | null;
 }) {
   const [clockInOpen, setClockInOpen] = useState(false);
   const [postUpdateOpen, setPostUpdateOpen] = useState(false);
@@ -72,6 +76,7 @@ export function CrewFlow({
         {/* Hours strip — only while on the clock (it carries the live timer +
             Clock Out). Off the clock, hours live in the Time Log tab. */}
         {hours.openLog && <HoursStrip summary={hours} />}
+        {nextDay && <TomorrowCard next={nextDay} />}
         <DailyReportsDue reports={reports} unavailable={reportsUnavailable} />
 
         {/* Post update — the fastest path: pick a job, add photos + a note,

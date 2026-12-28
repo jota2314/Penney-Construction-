@@ -5,6 +5,7 @@ import { getMyUpcomingPhases, listRecentDailyLogs, getMyHoursSummary } from "@/l
 import { crewToday } from "@/lib/crew/schedule-dates";
 import { CrewFlow } from "@/components/crew/crew-flow";
 import { getMyPendingDailyReports } from "@/lib/actions/daily-reports";
+import { crewNextDay } from "@/lib/tomorrow/crew-day";
 
 export default async function CrewDashboardPage() {
   const user = await requireAuth();
@@ -40,6 +41,8 @@ export default async function CrewDashboardPage() {
     getMyPendingDailyReports().then(items => ({ items, unavailable: false })).catch(() => ({ items: [], unavailable: true })),
   ]);
 
+  const nextDay = await crewNextDay(schedule.phases, schedule.today, employee.id).catch(() => null);
+
   const firstName =
     user.profile?.full_name?.trim().split(/\s+/)[0] ??
     employee.first_name ??
@@ -47,5 +50,5 @@ export default async function CrewDashboardPage() {
 
   const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date()));
   const greeting = hour < 12 ? "Morning" : hour < 17 ? "Afternoon" : "Evening";
-  return <CrewFlow reports={reports.items} reportsUnavailable={reports.unavailable} greeting={greeting} firstName={firstName} phases={schedule.phases} scheduleToday={schedule.today} scheduleUnavailable={schedule.unavailable} logs={logs} hours={hours} />;
+  return <CrewFlow nextDay={nextDay} reports={reports.items} reportsUnavailable={reports.unavailable} greeting={greeting} firstName={firstName} phases={schedule.phases} scheduleToday={schedule.today} scheduleUnavailable={schedule.unavailable} logs={logs} hours={hours} />;
 }

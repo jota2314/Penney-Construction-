@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -817,6 +818,11 @@ export function JobBoard({
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> Saving
             </span>
+          )}
+          {mode !== "tv" && (
+            <Button asChild variant="outline" size="sm" className="h-8">
+              <Link href="/board/tomorrow">Tomorrow</Link>
+            </Button>
           )}
           {mode === "crew" && <SubsNeededChip />}
           {mode === "tv" && analyzeButton}
