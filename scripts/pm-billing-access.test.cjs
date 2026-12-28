@@ -6,7 +6,8 @@ function load(path, mocks = {}) {
   return exportsObj;
 }
 const access = load('src/lib/auth/role-access.ts', {
-  '@/lib/marketing/access': { canManageMarketing: () => true }, '@/lib/inquiries/model': { canManageWebsiteInquiries: () => false } });
+  '@/lib/marketing/access': { canManageMarketing: () => true }, '@/lib/inquiries/model': { canManageWebsiteInquiries: () => false },
+  '@/lib/materials/access': load('src/lib/materials/access.ts') });
 const pm = (name) => ({ role: 'project_manager', email: `${name}@penneyconstructioninc.com` });
 const milton = pm('manderson'), howie = pm('hclick'), rick = pm('rdonnelly');
 const bill = '/spent/6ec87fbb-246b-4a50-a8b7-f10346939a32';
@@ -18,6 +19,9 @@ for (const v of [milton, howie]) {
   for (const p of ['/projects/a/estimates/b', '/projects/a/bids']) assert.equal(access.canAccessPath(v, p), true, p);
 }
 assert.equal(access.canManageClientBilling(rick), false);
+// The new ordering pages are with the testers only; the older order pages stay open.
+for (const p of ['/warehouse/run', '/warehouse/order']) { assert.equal(access.canAccessPath(rick, p), true, p); assert.equal(access.canAccessPath(milton, p), false, p); }
+for (const p of ['/warehouse', '/warehouse/orders/1']) assert.equal(access.canAccessPath(milton, p), true, p);
 assert.equal(access.canAccessPath(rick, bill), false);
 for (const p of ['/projects/a/estimates', '/projects/a/bids']) assert.equal(access.canAccessPath(rick, p), false, p);
 for (const v of [null, undefined, {}, { role: 'field', email: milton.email }, { role: 'project_manager' }]) assert.equal(access.canManageClientBilling(v), false);

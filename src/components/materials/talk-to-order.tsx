@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, Camera, Keyboard, MapPin, Mic, Minus, Plus, Send, Volume2, VolumeX, X } from "lucide-react";
+import { Camera, Keyboard, MapPin, Mic, Minus, Plus, Send, Volume2, VolumeX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
@@ -10,11 +10,11 @@ import { compressImage } from "@/lib/image/compress";
 import { createClient } from "@/lib/supabase/client";
 import { STORES } from "@/lib/materials/stores";
 import {
-  splitLine, type DraftItem, type JobOption, type OrderDraft, type Suggestion, type TalkReply, type TalkRequest, type TalkTurn,
+  splitLine, type DraftItem, type JobOption, type MaterialKind, type OrderDraft, type Suggestion, type TalkReply, type TalkRequest, type TalkTurn,
 } from "@/lib/materials/types";
 import { cn } from "@/lib/utils";
-import { MaterialArt, MaterialPicture } from "./material-art";
-import { TruckBed } from "./truck-bed";
+import { MaterialPicture } from "./material-art";
+import { Road } from "./road";
 import styles from "./talk-to-order.module.css";
 
 type SendResult = { number?: string; waitingOnPm?: boolean; error?: string };
@@ -24,9 +24,17 @@ interface TalkToOrderProps {
   initialJobId?: string | null;
   firstName?: string | null;
   onSend: (order: { projectId: string; said: string; draft: OrderDraft }) => Promise<SendResult>;
+  /** Go look at the order that was just sent. */
+  onTrack: () => void;
 }
 
 const EMPTY: OrderDraft = { items: [], neededBy: null, urgent: false, dropOff: null };
+/** What the crew asks for most, as pictures. A tap starts the sentence. */
+const COMMON: { kind: MaterialKind; name: string }[] = [
+  { kind: "lumber", name: "Lumber and trim" }, { kind: "sheet", name: "Plywood" }, { kind: "fastener", name: "Screws and nails" },
+  { kind: "tube", name: "Caulk and glue" }, { kind: "board", name: "Blueboard" }, { kind: "roll", name: "Tape and rolls" },
+  { kind: "bucket", name: "Compound" }, { kind: "safety", name: "Safety" }, { kind: "tool", name: "Tools" },
+];
 const SAVED = "penney-talk-order";
 /** Quiet for this long after talking means they are done. */
 const PAUSE_MS = 1700;
@@ -45,14 +53,14 @@ async function toBase64(blob: Blob): Promise<string> {
   });
 }
 
-export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: TalkToOrderProps) {
+export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTrack }: TalkToOrderProps) {
   const [projectId, setProjectId] = useState<string | null>(initialJobId);
   const [draft, setDraft] = useState<OrderDraft>(EMPTY);
   const [turns, setTurns] = useState<TalkTurn[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [ready, setReady] = useState(false);
   const [phase, setPhase] = useState<"idle" | "thinking" | "sending" | "sent">("idle");
-  const [sent, setSent] = useState<(SendResult & { load: DraftItem[] }) | null>(null);
+  const [sent, setSent] = useState<SendResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
   const [typed, setTyped] = useState("");
@@ -202,7 +210,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
       setError(result.error);
       return;
     }
-    setSent({ ...result, load: draft.items });
+    setSent(result);
     setPhase("sent");
     setDraft(EMPTY);
     setTurns([]);
@@ -218,34 +226,27 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
 
   if (phase === "sent" && sent) {
     return (
-      <div className="mx-auto w-full max-w-4xl">
-        <TruckBed load={sent.load} />
-        <div className="mt-6 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 className={cn(styles.floorText, "text-4xl")}>{sent.waitingOnPm ? "Sent for an OK" : "Rick has it"}</h2>
-            <p className="mt-2 max-w-md text-pretty text-muted-foreground">
-              {sent.waitingOnPm
-                ? `Order ${sent.number} has things to buy, so the project manager OKs it first. Then it goes to Rick.`
-                : `Order ${sent.number} is on Rick's run. We'll tell you when it's delivered.`}
-            </p>
-          </div>
-          <Button size="lg" className="h-14 px-6 text-base" onClick={() => { setSent(null); setPhase("idle"); }}>Start another order</Button>
+      <div className="mx-auto w-full max-w-2xl py-4">
+        <h2 className={cn(styles.display, "text-4xl sm:text-5xl")}>{sent.waitingOnPm ? "Sent for an OK" : "Rick has it"}</h2>
+        <p className="mb-8 mt-3 max-w-md text-pretty text-muted-foreground">
+          {sent.waitingOnPm
+            ? "It has things to buy, so the project manager OKs it first. Then it goes to Rick."
+            : "We'll tell you when he's on the way."} Order {sent.number}.
+        </p>
+        <Road step={sent.waitingOnPm ? 1 : 2} />
+        <div className="mt-10 grid gap-3 sm:grid-cols-2">
+          <Button size="lg" className="h-14 text-base" onClick={onTrack}>Follow it</Button>
+          <Button size="lg" variant="outline" className="h-14 text-base" onClick={() => { setSent(null); setPhase("idle"); }}>Order something else</Button>
         </div>
       </div>
     );
   }
 
-  const words = (
-    <span aria-live="polite">
-      {phase === "thinking" ? "Writing it down..." : prompt}
-    </span>
-  );
-
   return (
-    <div className={cn("mx-auto grid w-full max-w-4xl grid-cols-[minmax(0,1fr)] gap-6",
-      split && "lg:max-w-6xl lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:gap-10")}>
+    <div className={cn("mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-6",
+      split ? "lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-12" : "max-w-2xl")}>
       {/* ── The conversation ── */}
-      <section className={cn("flex flex-col gap-4", split && "lg:sticky lg:top-0 lg:self-start")}>
+      <section className={cn("flex flex-col gap-5", split && "lg:sticky lg:top-0 lg:self-start")}>
         <div className="flex items-center gap-2">
           <label className="sr-only" htmlFor="talk-job">Job</label>
           <select
@@ -256,7 +257,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
             {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
           </select>
           <Button
-            variant="outline" size="icon" className="h-12 w-12 shrink-0" aria-pressed={muted}
+            variant="ghost" size="icon" className="h-12 w-12 shrink-0" aria-pressed={muted}
             aria-label={muted ? "Turn the voice on" : "Turn the voice off"}
             onClick={() => { if (!muted) hush(); setMuted(!muted); }}
           >
@@ -264,15 +265,9 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
           </Button>
         </div>
 
-        <TruckBed load={draft.items}>
-          {!split && (
-            <p className={cn(styles.floorText, "absolute inset-x-[17%] bottom-[10%] top-[26%] flex items-center justify-center text-center text-[clamp(1.35rem,5.6vw,3.4rem)] text-white [text-shadow:0_2px_18px_rgb(0_0_0/.8)]")}>
-              {words}
-            </p>
-          )}
-        </TruckBed>
-
-        {split && <p className={cn(styles.floorText, "min-h-16 text-2xl sm:text-3xl")}>{words}</p>}
+        <p aria-live="polite" className={cn(styles.display, split || lastReply || isListening ? "text-[1.6rem] sm:text-3xl" : "text-[2.6rem] sm:text-6xl")}>
+          {phase === "thinking" ? "Writing it down..." : prompt}
+        </p>
 
         {(error || mic.error) && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error ?? mic.error}</p>}
 
@@ -282,8 +277,8 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
             onSubmit={(e) => { e.preventDefault(); const text = typed.trim(); if (!text || busy) return; setTyped(""); void talk(text, null, false); }}
           >
             <Input autoFocus aria-label="Type what you need" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="10 sheets of half inch CDX" className="h-16 text-base" />
-            <Button type="submit" className="h-16 px-6 text-base" disabled={busy || !typed.trim()}>Add</Button>
-            <Button type="button" variant="outline" className="h-16 w-16 shrink-0" aria-label="Go back to talking" onClick={() => setTyping(false)}><Mic className="h-6 w-6" /></Button>
+            <Button type="submit" className="h-16 px-5 text-base" disabled={busy || !typed.trim()}>Add</Button>
+            <Button type="button" variant="outline" className="h-16 w-14 shrink-0" aria-label="Go back to talking" onClick={() => setTyping(false)}><Mic className="h-6 w-6" /></Button>
           </form>
         ) : (
           <div className="flex gap-2">
@@ -294,13 +289,13 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
                 isListening ? "bg-foreground text-background" : "bg-primary text-primary-foreground")}
             >
               {isListening
-                ? <><span className={styles.levels} aria-hidden="true"><span /><span /><span /><span /></span>Tap when you&apos;re done</>
+                ? <><span className={styles.levels} aria-hidden="true"><span /><span /><span /><span /></span>Tap when done</>
                 : <><Mic className="h-6 w-6" />{split ? "Say more" : "Tap and talk"}</>}
             </button>
-            <Button variant="outline" className="h-16 w-16 shrink-0 flex-col sm:w-20 gap-1 text-sm" disabled={busy} aria-label="Take a photo of what you need" onClick={() => photoInput.current?.click()}>
+            <Button variant="outline" className="h-16 w-16 shrink-0 flex-col gap-1 text-sm" disabled={busy} aria-label="Take a photo of what you need" onClick={() => photoInput.current?.click()}>
               <Camera className="h-5 w-5" />Photo
             </Button>
-            <Button variant="outline" className="h-16 w-16 shrink-0 flex-col sm:w-20 gap-1 text-sm" disabled={busy} aria-label="Type it" onClick={() => setTyping(true)}>
+            <Button variant="outline" className="h-16 w-16 shrink-0 flex-col gap-1 text-sm" disabled={busy} aria-label="Type it" onClick={() => setTyping(true)}>
               <Keyboard className="h-5 w-5" />Type
             </Button>
           </div>
@@ -309,19 +304,18 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
       </section>
 
       {/* ── The order ── */}
-      <section className="flex flex-col gap-4 pb-4">
-        {!!job?.upcoming.length && !draft.items.length && (
+      <section className="flex flex-col gap-8 pb-4">
+        {!split && !!job?.upcoming.length && (
           <div>
-            <h2 className="mb-2 text-sm font-medium text-muted-foreground">Coming up at {job.name}</h2>
-            <ul className="flex flex-col gap-2">
+            <h2 className="mb-1 text-lg font-semibold">Coming up on this job</h2>
+            <ul className="divide-y">
               {job.upcoming.map((step) => (
                 <li key={step.name}>
                   <button
                     type="button" disabled={busy || isListening}
                     onClick={() => void talk(`What do I need for ${step.name} on ${day(step.start)}?`, null, false)}
-                    className="flex w-full items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors hover:bg-muted disabled:opacity-50"
+                    className="flex w-full items-baseline gap-4 py-3 text-left hover:text-primary disabled:opacity-50"
                   >
-                    <CalendarDays className="h-5 w-5 shrink-0 text-primary" />
                     <span className="min-w-0 flex-1 font-medium leading-snug">{step.name}</span>
                     <span className="shrink-0 text-sm text-muted-foreground">{day(step.start)}</span>
                   </button>
@@ -330,23 +324,35 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
             </ul>
           </div>
         )}
+        {!split && (
+          <ul className="grid grid-cols-3 gap-x-3 gap-y-5">
+            {COMMON.map((c) => (
+              <li key={c.kind}>
+                <button type="button" disabled={busy || isListening} onClick={() => { setTyped(`${c.name}: `); setTyping(true); }} className="block w-full text-left disabled:opacity-50">
+                  <MaterialPicture kind={c.kind} name={c.name} className="aspect-square w-full" />
+                  <span className="mt-1.5 block text-sm font-medium leading-snug">{c.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
 
-        {!!draft.items.length && (
+        {split && (
           <>
-            <ul className="flex flex-col divide-y border-y">
+            <ul className="grid grid-cols-2 gap-x-4 gap-y-7">
               {draft.items.map((item) => <ItemCard key={item.key} item={item} disabled={busy} onChange={(u) => change(item.key, u)} onRemove={() => remove(item.key)} />)}
             </ul>
 
             {!!suggestions.length && (
               <div>
-                <h2 className="mb-2 text-sm font-medium text-muted-foreground">Need these too?</h2>
-                <ul className="flex flex-col gap-1.5">
+                <h2 className="mb-1 text-lg font-semibold">Need these too?</h2>
+                <ul className="divide-y">
                   {suggestions.map((s) => (
                     <li key={`${s.name}${s.detail}`}>
-                      <button type="button" disabled={busy} onClick={() => addSuggestion(s)} className="flex w-full items-center gap-3 rounded-lg bg-muted px-3 py-2 text-left hover:bg-muted/70">
-                        <MaterialArt kind={s.kind} className="h-12 w-12 shrink-0 object-contain" />
+                      <button type="button" disabled={busy} onClick={() => addSuggestion(s)} className="flex w-full items-center gap-3 py-3 text-left">
+                        <MaterialPicture kind={s.kind} name={s.name} className="h-14 w-14" />
                         <span className="min-w-0 flex-1 text-sm leading-snug"><span className="font-medium">{s.qty} {s.unit === "each" ? "" : `${s.unit} `}{s.name}</span>{s.detail && `, ${s.detail}`}<span className="block text-muted-foreground">{s.why}</span></span>
-                        <Plus className="h-5 w-5 shrink-0 text-primary" />
+                        <span className="flex h-11 items-center gap-1 text-sm font-semibold text-primary"><Plus className="h-5 w-5" />Add</span>
                       </button>
                     </li>
                   ))}
@@ -354,25 +360,26 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend }: Ta
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <label className="grid gap-1 text-sm text-muted-foreground">Needed by
-                <Input type="date" value={draft.neededBy ?? ""} onChange={(e) => setDraft((d) => ({ ...d, neededBy: e.target.value || null }))} className="h-11 text-base text-foreground" />
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="grid gap-1 text-sm text-muted-foreground">Needed by
+                  <Input type="date" value={draft.neededBy ?? ""} onChange={(e) => setDraft((d) => ({ ...d, neededBy: e.target.value || null }))} className="h-12 text-base text-foreground" />
+                </label>
+                <label className="grid gap-1 text-sm text-muted-foreground">Leave it
+                  <span className="relative"><MapPin className="absolute left-3 top-4 h-4 w-4" />
+                    <Input value={draft.dropOff ?? ""} maxLength={200} placeholder="Garage" onChange={(e) => setDraft((d) => ({ ...d, dropOff: e.target.value || null }))} className="h-12 pl-9 text-base text-foreground" />
+                  </span>
+                </label>
+              </div>
+              <label className="flex min-h-11 items-center gap-3 text-base">
+                <input type="checkbox" checked={draft.urgent} onChange={(e) => setDraft((d) => ({ ...d, urgent: e.target.checked }))} className="h-6 w-6 accent-[var(--primary)]" />
+                This is urgent
               </label>
-              <label className="grid gap-1 text-sm text-muted-foreground">Leave it
-                <span className="relative"><MapPin className="absolute left-3 top-3.5 h-4 w-4" />
-                  <Input value={draft.dropOff ?? ""} maxLength={200} placeholder="Garage, front porch" onChange={(e) => setDraft((d) => ({ ...d, dropOff: e.target.value || null }))} className="h-11 pl-9 text-base text-foreground" />
-                </span>
-              </label>
+              <Button size="lg" className={cn("h-16 text-lg", ready && "ring-4 ring-primary/30")} disabled={busy || !projectId} onClick={() => void send()}>
+                <Send className="mr-2 h-5 w-5" />
+                {phase === "sending" ? "Sending..." : !projectId ? "Pick the job first" : `Send ${draft.items.length} ${draft.items.length === 1 ? "item" : "items"} to Rick`}
+              </Button>
             </div>
-            <label className="flex items-center gap-3 text-base">
-              <input type="checkbox" checked={draft.urgent} onChange={(e) => setDraft((d) => ({ ...d, urgent: e.target.checked }))} className="h-5 w-5 accent-[var(--primary)]" />
-              This is urgent
-            </label>
-
-            <Button size="lg" className={cn("h-14 text-base", ready && "ring-4 ring-primary/30")} disabled={busy || !projectId} onClick={() => void send()}>
-              <Send className="mr-2 h-5 w-5" />
-              {phase === "sending" ? "Sending..." : !projectId ? "Pick the job first" : `Send ${draft.items.length} ${draft.items.length === 1 ? "item" : "items"} to Rick`}
-            </Button>
           </>
         )}
       </section>
@@ -386,31 +393,27 @@ function ItemCard({ item, disabled, onChange, onRemove }: {
   const { shop, buy } = splitLine(item.qty, item.inShop);
   const known = STORES.some((s) => s.name === item.store);
   return (
-    <li className="flex gap-4 py-4">
-      <MaterialPicture kind={item.kind} src={item.photoPreview ?? item.thumbUrl} name={item.name} className="h-24 w-24" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 text-lg font-semibold leading-snug">{item.name}{item.detail && <span className="block text-base font-normal text-muted-foreground">{item.detail}</span>}</p>
-          <button type="button" aria-label={`Remove ${item.name}`} disabled={disabled} onClick={onRemove} className="-mr-2 -mt-2 flex h-10 w-10 items-center justify-center text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+    <li className="flex min-w-0 flex-col">
+      <div className="relative">
+        <MaterialPicture kind={item.kind} src={item.photoPreview ?? item.thumbUrl} name={item.name} className="aspect-square w-full" />
+        <button type="button" aria-label={`Remove ${item.name}`} disabled={disabled} onClick={onRemove} className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center text-neutral-600 hover:text-black"><X className="h-5 w-5" /></button>
+      </div>
+      <p className="mt-2 font-semibold leading-snug">{item.name}</p>
+      {(item.detail || item.note) && <p className="text-sm leading-snug text-muted-foreground">{[item.detail, item.note].filter(Boolean).join(". ")}</p>}
+      <div className="mt-auto pt-2">
+        <div className="flex items-center justify-between rounded-lg border">
+          <button type="button" className="flex h-11 w-11 items-center justify-center disabled:opacity-30" disabled={disabled || item.qty <= 1} aria-label={`Fewer ${item.name}`} onClick={() => onChange({ qty: item.qty - 1 })}><Minus className="h-4 w-4" /></button>
+          <span className="min-w-0 text-center text-lg font-semibold leading-none tabular-nums">{item.qty}{item.unit !== "each" && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{item.unit}</span>}</span>
+          <button type="button" className="flex h-11 w-11 items-center justify-center disabled:opacity-30" disabled={disabled} aria-label={`More ${item.name}`} onClick={() => onChange({ qty: item.qty + 1 })}><Plus className="h-4 w-4" /></button>
         </div>
-        {item.note && <p className="text-sm text-muted-foreground">{item.note}</p>}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1">
-            <Button variant="outline" size="icon" className="h-9 w-9" disabled={disabled || item.qty <= 1} aria-label={`Fewer ${item.name}`} onClick={() => onChange({ qty: item.qty - 1 })}><Minus className="h-4 w-4" /></Button>
-            <span className="min-w-14 text-center font-semibold tabular-nums">{item.qty}{item.unit !== "each" && <span className="ml-1 text-sm font-normal text-muted-foreground">{item.unit}</span>}</span>
-            <Button variant="outline" size="icon" className="h-9 w-9" disabled={disabled} aria-label={`More ${item.name}`} onClick={() => onChange({ qty: item.qty + 1 })}><Plus className="h-4 w-4" /></Button>
-          </div>
-          <div className="flex min-w-0 grow basis-44 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            {shop > 0 && <span className="shrink-0 font-medium text-emerald-700 dark:text-emerald-400">{buy > 0 ? `${shop} in the shop, buy ${buy}` : "In the shop"}</span>}
-            {buy > 0 && (
-              <select aria-label={`Store for ${item.name}`} value={item.store ?? ""} disabled={disabled} onChange={(e) => onChange({ store: e.target.value || null })} className="h-9 w-full min-w-0 rounded-md border bg-background px-2">
-                <option value="">Rick picks the store</option>
-                {item.store && !known && <option value={item.store}>{item.store}</option>}
-                {STORES.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
-              </select>
-            )}
-          </div>
-        </div>
+        {shop > 0 && <p className="flex min-h-11 items-center text-sm font-medium text-emerald-700 dark:text-emerald-400">{buy > 0 ? `${shop} in the shop, buy ${buy}` : "In the shop"}</p>}
+        {buy > 0 && (
+          <select aria-label={`Store for ${item.name}`} value={item.store ?? ""} disabled={disabled} onChange={(e) => onChange({ store: e.target.value || null })} className="h-11 w-full min-w-0 truncate bg-background text-sm text-muted-foreground">
+            <option value="">Rick picks the store</option>
+            {item.store && !known && <option value={item.store}>{item.store}</option>}
+            {STORES.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
+          </select>
+        )}
       </div>
     </li>
   );

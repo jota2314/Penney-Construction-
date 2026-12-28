@@ -3,7 +3,6 @@ import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { warehouseAlertUrl } from "./access";
 import { notifyMaterialOrder } from "./notify";
 import { needsPmApproval, splitLine, toKind } from "./types";
 
@@ -105,7 +104,7 @@ export async function saveOrder(
     actorId: me.id,
     title: `${draft.urgent ? "URGENT: " : ""}${jobName(order.projects) ?? "a job"} needs ${count}`,
     body: `${me.name}${waitingOnPm ? " needs your OK to buy" : ""}: ${draft.items.map((i) => `${i.qty} ${i.name}`).join(", ")}`,
-    url: waitingOnPm ? `/warehouse/orders/${order.id}` : warehouseAlertUrl(order.id),
+    url: waitingOnPm ? `/warehouse/orders/${order.id}` : "/warehouse/run",
   }));
   refreshOrders();
   return { id: order.id, number: order.order_number, waitingOnPm };
@@ -122,7 +121,7 @@ export async function approveOrder(me: OrderActor, orderId: string): Promise<{ c
     after(() => notifyMaterialOrder({
       to: "warehouse", source: "material_order", orderId, actorId: me.id,
       title: `${jobName(data[0].projects) ?? "a job"}: order ${data[0].order_number} is OK to buy`,
-      body: `Approved by ${me.name}`, url: warehouseAlertUrl(orderId),
+      body: `Approved by ${me.name}`, url: "/warehouse/run",
     }));
   }
   refreshOrders();
@@ -131,7 +130,7 @@ export async function approveOrder(me: OrderActor, orderId: string): Promise<{ c
 
 export async function deliverOrder(me: OrderActor, orderId: string): Promise<{ error?: string }> {
   const { data, error } = await me.db.from("material_orders")
-    .update({ status: "delivered" }).eq("id", orderId).eq("status", "ready")
+    .update({ status: "delivered", delivered_at: new Date().toISOString() }).eq("id", orderId).eq("status", "ready")
     .select("order_number, projects(name), material_order_items(item_name, run_status)");
   if (error) return { error: error.message };
   if (!data?.length) return { error: "Finish checking off this order first." };
@@ -140,10 +139,43 @@ export async function deliverOrder(me: OrderActor, orderId: string): Promise<{ e
     to: "requester", source: "material_order_ready", orderId, actorId: me.id,
     title: `Your material is at ${jobName(data[0].projects) ?? "the job"}`,
     body: short.length ? `Could not get: ${short.join(", ")}` : `Everything on ${data[0].order_number} was delivered`,
-    url: `/warehouse/orders/${orderId}`,
+    url: "/warehouse/order?see=orders",
   }));
   refreshOrders();
   return {};
+}
+
+/**
+ * Rick pulled out. Saves when each job should see him and tells whoever ordered,
+ * once per order. Starting again later only moves the times.
+ */
+export async function startTrip(
+  me: OrderActor, stops: { orderId: string; minutes: number | null }[],
+): Promise<{ error?: string }> {
+  if (!me.role || me.role === "field") return { error: "Only the warehouse can start a run." };
+  const now = Date.now();
+  const results = await Promise.all(stops.map(async ({ orderId, minutes }) => {
+    const eta = minutes === null ? null : new Date(now + minutes * 60_000).toISOString();
+    const fresh = await me.db.from("material_orders").update({ out_at: new Date(now).toISOString(), eta_at: eta })
+      .eq("id", orderId).in("status", ["approved", "ready"]).is("out_at", null).select("order_number, projects(name)");
+    if (fresh.error) return fresh.error.message;
+    if (!fresh.data?.length) {
+      const again = await me.db.from("material_orders").update({ eta_at: eta })
+        .eq("id", orderId).in("status", ["approved", "ready"]).select("id");
+      return again.error?.message;
+    }
+    const at = eta && new Date(eta).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+    after(() => notifyMaterialOrder({
+      to: "requester", source: "material_order_out", orderId, actorId: me.id,
+      title: `Rick is out on your order${at ? `, about ${at}` : ""}`,
+      body: `${jobName(fresh.data[0].projects) ?? "Your job"}, order ${fresh.data[0].order_number}`,
+      url: "/warehouse/order?see=orders",
+    }));
+    return undefined;
+  }));
+  refreshOrders();
+  const failed = results.find(Boolean);
+  return failed ? { error: failed } : {};
 }
 
 function jobName(project: unknown): string | null {
@@ -151,5 +183,5 @@ function jobName(project: unknown): string | null {
 }
 
 export function refreshOrders() {
-  for (const path of ["/warehouse", "/warehouse/run", "/warehouse/orders", "/crew/materials"]) revalidatePath(path);
+  for (const path of ["/warehouse", "/warehouse/run", "/warehouse/order", "/warehouse/orders", "/crew/materials"]) revalidatePath(path);
 }

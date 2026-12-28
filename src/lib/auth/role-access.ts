@@ -1,3 +1,4 @@
+import { canUseTalkToOrder, isTalkToOrderPath } from "@/lib/materials/access";
 import { canManageMarketing } from "@/lib/marketing/access";
 import { canManageWebsiteInquiries } from "@/lib/inquiries/model";
 import type { UserRole } from "@/types/auth";
@@ -476,6 +477,8 @@ export function canAccessPath(
   if (pathname === "/marketing" || pathname.startsWith("/marketing/")) {
     return canManageMarketing(viewer.role);
   }
+  // Hides the menu entries from anyone not testing the new ordering pages.
+  if (isTalkToOrderPath(pathname) && !canUseTalkToOrder(viewer.email)) return false;
   if (pathname === "/command-center/my-time" || pathname.startsWith("/command-center/my-time/")) {
     return viewer.role === "project_manager";
   }

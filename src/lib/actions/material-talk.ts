@@ -1,9 +1,10 @@
 "use server";
 
+import { z } from "zod";
 import { getUser } from "@/lib/auth/get-user";
 import { createClient } from "@/lib/supabase/server";
 import { canUseTalkToOrder } from "@/lib/materials/access";
-import { approveOrder, deliverOrder, orderShape, refreshOrders, saveOrder, type OrderActor } from "@/lib/materials/orders";
+import { approveOrder, deliverOrder, orderShape, refreshOrders, saveOrder, startTrip, type OrderActor } from "@/lib/materials/orders";
 import type { OrderDraft, RunLineStatus } from "@/lib/materials/types";
 
 async function viewer(): Promise<OrderActor | null> {
@@ -50,4 +51,11 @@ export async function deliverRunOrder(orderId: string): Promise<{ error?: string
   const me = await viewer();
   if (!me) return { error: "Sign in again." };
   return deliverOrder(me, orderId);
+}
+
+export async function startRun(stops: { orderId: string; minutes: number | null }[]): Promise<{ error?: string }> {
+  const me = await viewer();
+  if (!me) return { error: "Sign in again." };
+  const parsed = z.array(z.object({ orderId: z.string().uuid(), minutes: z.number().min(0).max(1440).nullable() })).min(1).max(60).safeParse(stops);
+  return parsed.success ? startTrip(me, parsed.data) : { error: "Nothing on the route to start." };
 }

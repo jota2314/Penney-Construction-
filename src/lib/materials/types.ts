@@ -1,3 +1,5 @@
+import type { Place } from "./stores";
+
 /** Shared shapes for Talk to Order (crew and PMs) and Rick's Run (warehouse). */
 
 export const MATERIAL_KINDS = [
@@ -100,14 +102,39 @@ export interface RunLine {
 export interface RunOrder {
   id: string;
   number: string;
+  projectId: string | null;
   job: string;
   address: string | null;
+  place: Place | null;
   requestedBy: string;
   neededBy: string | null;
   urgent: boolean;
   dropOff: string | null;
   said: string | null;
   status: "pending" | "approved" | "ready";
+  outAt: string | null;
+  lines: RunLine[];
+}
+
+/** One order as the person waiting for it sees it. */
+export interface TrackedOrder {
+  id: string;
+  number: string;
+  job: string;
+  requestedBy: string;
+  mine: boolean;
+  /** Who has to OK it, by first name. */
+  approver: string | null;
+  canApprove: boolean;
+  neededBy: string | null;
+  urgent: boolean;
+  dropOff: string | null;
+  status: "pending" | "approved" | "ready" | "delivered" | "rejected" | "cancelled";
+  createdAt: string;
+  outAt: string | null;
+  etaAt: string | null;
+  deliveredAt: string | null;
+  reason: string | null;
   lines: RunLine[];
 }
 
@@ -121,3 +148,29 @@ export function splitLine(qty: number, inShop: number): { shop: number; buy: num
 export function needsPmApproval(requesterRole: string | null | undefined, buysAnything: boolean): boolean {
   return buysAnything && (!requesterRole || requesterRole === "field");
 }
+
+export interface HelperItem {
+  name: string;
+  detail: string;
+  /** Null until somebody who knows says how many. */
+  qty: number | null;
+  qtyFrom: string | null;
+  unit: string;
+  kind: MaterialKind;
+  store: string | null;
+  itemId: string | null;
+  inShop: number;
+}
+
+export interface HelperNeed {
+  key: string;
+  projectId: string;
+  job: string;
+  step: string;
+  stepDate: string | null;
+  buyBy: string | null;
+  why: string;
+  items: HelperItem[];
+}
+
+export interface HelperReply { say: string; needs: HelperNeed[] }

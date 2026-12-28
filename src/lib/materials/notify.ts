@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendPushToUser } from "@/lib/push/send";
 import { WAREHOUSE_STAFF_TITLE } from "@/lib/auth/role-access";
+import { materialAlertUrl } from "./access";
 import { applyTestModeRecipients, isNotificationTestMode, testModeSubject } from "@/lib/notifications/test-mode";
 
 const JORGE_EMAIL = "jbetancur@penneyconstructioninc.com";
@@ -12,7 +13,7 @@ const JORGE_EMAIL = "jbetancur@penneyconstructioninc.com";
  */
 export async function notifyMaterialOrder(input: {
   to: "warehouse" | "pm" | "requester";
-  source: "material_order" | "material_order_ready" | "material_order_rejected";
+  source: "material_order" | "material_order_ready" | "material_order_out" | "material_order_rejected";
   orderId: string;
   actorId: string;
   title: string;
@@ -45,7 +46,7 @@ export async function notifyMaterialOrder(input: {
     const title = test ? testModeSubject(input.title) : input.title.slice(0, 200);
     if (!recipients.length) return;
     // The crew cannot open office pages; their own orders are on their Order tab.
-    const linkFor = new Map(recipients.map((p) => [p.id as string, p.role === "field" ? "/crew/materials" : input.url]));
+    const linkFor = new Map(recipients.map((p) => [p.id as string, p.role === "field" ? "/crew/materials?see=orders" : materialAlertUrl(input.url, input.orderId, p.email)]));
     const { data: added, error } = await admin.from("app_notifications").upsert(
       recipients.map((p) => ({
         recipient_profile_id: p.id, actor_profile_id: input.actorId, kind: "material", title,

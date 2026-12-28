@@ -1,15 +1,22 @@
-.cargo { position: absolute; aspect-ratio: 1; transition: left .45s ease, bottom .45s ease, width .45s ease; animation: land .5s cubic-bezier(.3, 1.25, .5, 1) both; filter: drop-shadow(0 3px 4px rgb(0 0 0 / .75)) drop-shadow(0 14px 14px rgb(0 0 0 / .45)); }
-.floorText { font-family: var(--font-archivo), sans-serif; font-weight: 700; letter-spacing: -.02em; line-height: 1.08; text-wrap: balance; }
+.display { font-family: var(--font-archivo), sans-serif; font-weight: 700; letter-spacing: -.025em; line-height: 1.05; text-wrap: balance; }
 .levels { display: inline-flex; align-items: center; gap: 4px; height: 26px; }
 .levels span { width: 4px; height: 100%; border-radius: 2px; background: currentColor; animation: level .8s ease-in-out infinite; }
 .levels span:nth-child(2) { animation-delay: -.55s; }
 .levels span:nth-child(3) { animation-delay: -.25s; }
 .levels span:nth-child(4) { animation-delay: -.4s; }
 
-@keyframes land { from { transform: translateY(-60%) scale(1.25); opacity: 0; } to { transform: none; opacity: 1; } }
+/* The road: driven part solid, the rest dashed, the truck where the order is. */
+.road { position: relative; padding-top: 52px; }
+.road::after { content: ""; position: absolute; left: 0; right: 0; top: 50px; border-top: 3px dashed color-mix(in oklab, var(--foreground) 28%, transparent); }
+.driven { position: absolute; left: 0; top: 50px; height: 3px; background: var(--primary); z-index: 1; transition: width .8s cubic-bezier(.3, 0, .2, 1); }
+.truck { position: absolute; top: 1px; width: 124px; max-width: none; height: auto; z-index: 2; transition: left .8s cubic-bezier(.3, 0, .2, 1); }
+
+.tiles { filter: grayscale(1) contrast(.92) brightness(1.06); }
+:global(.dark) .tiles { filter: grayscale(1) invert(1) contrast(.85) brightness(.9); }
+
 @keyframes level { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .cargo { animation: none; transition: none; }
   .levels span { animation: none; transform: scaleY(.6); }
+  .driven, .truck { transition: none; }
 }
