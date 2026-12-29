@@ -180,8 +180,8 @@ export async function POST(request: NextRequest) {
 
     // Duplicate guard: the same bill often arrives twice — WRD emails their
     // invoice (email triage files it) and then someone drops the same PDF at
-    // the tile. Same job, same vendor family, and the same invoice number or
-    // the same total (a split bill counted whole) = suspicious. Zero-touch
+    // the tile. Same job, same vendor family, and the same invoice number, or
+    // the same total with no different number or date = suspicious. Zero-touch
     // still files it, but FLAGGED, so it dies in Needs check instead of
     // silently doubling the job's Spent. Rules: src/lib/bills/duplicate.ts.
     const invoiceNumber = typeof body?.invoiceNumber === "string" ? body.invoiceNumber : null;
@@ -192,6 +192,8 @@ export async function POST(request: NextRequest) {
       vendorName,
       invoiceNumber,
       amount,
+      // Only a date read off the bill; the fallback to today says nothing.
+      invoiceDate: typeof body?.date === "string" ? body.date : null,
     }).catch(() => {
       duplicateCheckFailed = true;
       return null;

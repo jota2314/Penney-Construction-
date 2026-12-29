@@ -9,7 +9,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * across budget lines is several rows sharing one split_group_id, so it is
  * judged as one bill. It is a match when:
  *  - one of its rows carries the same invoice number, or
- *  - it was filed in the last 45 days and its total equals this amount.
+ *  - it was filed in the last 45 days, its total equals this amount, and
+ *    nothing on the two papers says they are different bills.
+ *
+ * Two different invoice numbers are two bills, whatever the amount: MGL Tile
+ * #INV0355 (cleaning, 12/29/2026, $400) was refused as a copy of #INV0345
+ * (wall repair, 12/4/2026, $400) on Haight. When a number is missing the bill
+ * dates decide: more than 3 days apart is a different bill, same as the
+ * database's own guard. A missing date never clears a bill, and a booked date
+ * equal to the filing day counts as missing: that is the save step's fallback.
  *
  * The old rule only caught ONE row with the same amount, so a split bill
  * dropped a second time filed clean and went to QuickBooks twice. Sygma Stone
@@ -46,6 +54,15 @@ export type BookedDuplicate = {
 
 const DUPLICATE_WINDOW_MS = 45 * 86_400_000;
 
+const SAME_BILL_DAYS = 3;
+
+/** Both bill dates are known and too far apart to be the same paper. */
+const datesDiffer = (a: string | null | undefined, b: string | null | undefined): boolean => {
+  const x = Date.parse((a ?? "").slice(0, 10));
+  const y = Date.parse((b ?? "").slice(0, 10));
+  return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) > SAME_BILL_DAYS * 86_400_000;
+};
+
 const cents = (value: unknown): number | null =>
   value == null || value === "" || !Number.isFinite(Number(value)) ? null : Math.round(Number(value) * 100);
 
@@ -67,7 +84,7 @@ export function vendorFamilyToken(vendorName: string): string | null {
 
 export function pickBookedDuplicate(
   rows: BookedBillRow[],
-  bill: { invoiceNumber: string | null; amount: number },
+  bill: { invoiceNumber: string | null; amount: number; invoiceDate?: string | null },
   now = Date.now(),
 ): BookedDuplicate | null {
   const groups = new Map<string, BookedBillRow[]>();
@@ -98,6 +115,10 @@ export function pickBookedDuplicate(
     if (wantNumber && group.some((r) => billNumberKey(r.invoice_number) === wantNumber)) {
       return found("invoice_number");
     }
+    const numbered = group.some((r) => billNumberKey(r.invoice_number));
+    // Both carry a number and they differ, or a number is missing and the dates differ.
+    if (wantNumber && numbered) continue;
+    if (group.every((r) => r.invoice_date?.slice(0, 10) !== r.created_at.slice(0, 10) && datesDiffer(r.invoice_date, bill.invoiceDate))) continue;
     const recent = group.some((r) => Date.parse(r.created_at) >= now - DUPLICATE_WINDOW_MS);
     if (!byAmount && recent && total === wantCents) byAmount = found("amount");
   }
@@ -106,7 +127,7 @@ export function pickBookedDuplicate(
 
 export async function findBookedDuplicate(
   db: SupabaseClient,
-  bill: { projectId: string | null; vendorName: string; invoiceNumber: string | null; amount: number },
+  bill: { projectId: string | null; vendorName: string; invoiceNumber: string | null; amount: number; invoiceDate?: string | null },
 ): Promise<BookedDuplicate | null> {
   const token = vendorFamilyToken(bill.vendorName);
   if (!token) return null;

@@ -54,6 +54,26 @@ test('a different bill from the same vendor is not a duplicate', () => {
   assert.equal(pickBookedDuplicate(sygma, { invoiceNumber: null, amount: 863 }, now), null);
 });
 
+// MGL Tile on Haight: two $400 bills, 12/4 wall repair and 12/29 cleaning.
+const mglNow = Date.parse('2026-12-29T23:00:00Z');
+const mgl = (extra = {}) => [row('m', 400, { vendor_name: 'Mgl tile inc', split_group_id: null, invoice_number: 'INV0345', invoice_date: '2026-12-04', created_at: '2026-12-09T16:36:30Z', ...extra })];
+
+test('same amount but a different invoice number is a second bill', () => {
+  assert.equal(pickBookedDuplicate(mgl(), { invoiceNumber: 'INV0355', amount: 400, invoiceDate: '2026-12-29' }, mglNow), null);
+  assert.equal(pickBookedDuplicate(mgl(), { invoiceNumber: 'INV0355', amount: 400, invoiceDate: '2026-12-04' }, mglNow), null);
+  assert.equal(pickBookedDuplicate(mgl(), { invoiceNumber: 'INV0345', amount: 400, invoiceDate: '2026-12-29' }, mglNow).matchedOn, 'invoice_number');
+});
+
+test('with a number missing, the dates decide; a missing date never clears it', () => {
+  const pick = (invoiceNumber, invoiceDate, extra) => pickBookedDuplicate(mgl(extra), { invoiceNumber, amount: 400, invoiceDate }, mglNow);
+  assert.equal(pick(null, '2026-12-29'), null);
+  assert.equal(pick(null, '2026-12-05').matchedOn, 'amount');
+  assert.equal(pick(null, null).matchedOn, 'amount');
+  // booked with no date, so the save step stamped the filing day
+  assert.equal(pick(null, '2026-12-01', { invoice_date: '2026-12-09' }).matchedOn, 'amount');
+  assert.equal(pick('INV0355', '2026-12-29', { invoice_number: null, invoice_date: null }).matchedOn, 'amount');
+});
+
 test('a same-total match only counts for the last 45 days; a number match always counts', () => {
   const old = [row('o', 500, { split_group_id: null, invoice_number: 'A-1', created_at: '2026-08-01T00:00:00Z' })];
   assert.equal(pickBookedDuplicate(old, { invoiceNumber: null, amount: 500 }, now), null);
