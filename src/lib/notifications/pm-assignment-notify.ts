@@ -3,6 +3,7 @@ import { sendPushToUser } from "@/lib/push/send";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fieldVisibleFiles } from "@/lib/crew/crew-visibility";
 import { dropMoneySentences, loadPmJobDetails, maskAmounts, type PmJobDetails } from "@/lib/notifications/pm-job-details";
+import { latestDesignAndDrawings } from "@/lib/notifications/pm-drawings";
 import { getServerGmailAccessToken } from "@/lib/notifications/tagged-mentions";
 import {
   TEST_MODE_RECIPIENT_EMAILS,
@@ -22,9 +23,6 @@ const UPCOMING_STEPS = 8;
  */
 const MAX_ATTACH_BYTES = 15 * 1024 * 1024;
 
-/** Documents go on before photos, so drawings never lose their spot to a picture. */
-const ATTACH_ORDER = ["construction_drawings", "plans", "specs", "permits", "photos"];
-
 type JobFile = {
   id: string;
   filename: string | null;
@@ -39,10 +37,9 @@ type JobFile = {
 type EmailAttachment = { filename: string; mimeType: string; content: string };
 
 /**
- * The job's documents for the PM: drawings, specs, permits and site photos,
- * the way the office Files tab left them (removed files stay out, renames and
- * moves apply, only the latest revision of a drawing set). Money paperwork —
- * invoices, quotes, estimates, contracts — is never attached.
+ * The latest design and drawings for the PM, the way the office Files tab left
+ * them (removed files and "Old set" stay out, renames and moves apply). Money
+ * paperwork (invoices, quotes, estimates, contracts) is never attached.
  */
 async function loadJobAttachments(
   admin: ReturnType<typeof createAdminClient>,
@@ -58,18 +55,13 @@ async function loadJobAttachments(
     admin.from("project_file_overrides").select("file_key, category, display_name, superseded_at").eq("project_id", projectId),
   ]);
 
-  const rank = (category: string | null) => {
-    const i = ATTACH_ORDER.indexOf(category ?? "");
-    return i === -1 ? ATTACH_ORDER.length : i;
-  };
-  const files = fieldVisibleFiles(
-    (rows ?? []) as JobFile[],
-    (dismissed ?? []).map((d) => d.file_key),
-    overrides ?? [],
-  )
-    .filter((f) => !!f.storage_path && !!f.filename)
-    // Stable sort: newest first inside each category.
-    .sort((a, b) => rank(a.category) - rank(b.category));
+  const files = latestDesignAndDrawings(
+    fieldVisibleFiles(
+      (rows ?? []) as JobFile[],
+      (dismissed ?? []).map((d) => d.file_key),
+      overrides ?? [],
+    ).filter((f) => !!f.storage_path && !!f.filename),
+  );
 
   const attachments: EmailAttachment[] = [];
   const leftOut: string[] = [];
@@ -264,7 +256,12 @@ export async function notifyProjectManagerAssigned(opts: {
       lines.push("", "Scope of work:", maskAmounts(project.scope_of_work));
     }
 
-    const trades = (project.required_trades ?? []).filter(Boolean);
+    // Older jobs hold plain names here, some with stray quotes; newer ones hold { trade, status }.
+    const trades = (Array.isArray(project.required_trades) ? (project.required_trades as unknown[]) : [])
+      .map((t) => (typeof t === "string" ? t : (t as { trade?: unknown } | null)?.trade))
+      .filter((t): t is string => typeof t === "string")
+      .map((t) => t.replace(/["\\]/g, "").trim())
+      .filter(Boolean);
     if (trades.length) lines.push("", `Trades: ${trades.map(titleCase).join(", ")}`);
 
     const allPhases = phases ?? [];
@@ -309,7 +306,7 @@ export async function notifyProjectManagerAssigned(opts: {
     const buildBody = (attached: string[], inApp: string[]): string => {
       const out = [...lines];
       if (attached.length) {
-        out.push("", `Attached (${attached.length}):`);
+        out.push("", `Latest design and drawings attached (${attached.length}):`);
         for (const name of attached) out.push(`- ${name}`);
       }
       if (inApp.length) {
@@ -317,6 +314,7 @@ export async function notifyProjectManagerAssigned(opts: {
         for (const name of inApp.slice(0, 15)) out.push(`- ${name}`);
         if (inApp.length > 15) out.push(`- and ${inApp.length - 15} more`);
       }
+      if (!attached.length && !inApp.length) out.push("", "Drawings: none on file in the app for this job.");
       out.push(
         "",
         "Open the job in the app:",
