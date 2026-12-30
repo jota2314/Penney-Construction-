@@ -169,7 +169,10 @@ export function finalAuditReadiness(snapshot: Snapshot, evidence: Evidence[]) {
         (e) =>
           e.classification === "question" &&
           e.resolved &&
-          e.line_id === owed.line_id &&
+          // Many quotes are accepted without a budget line; the note supplies it.
+          (owed.line_id === "unallocated"
+            ? e.line_id !== null
+            : e.line_id === owed.line_id) &&
           `quotes:${owed.quote_id}` in e.refs &&
           matches(e),
       )

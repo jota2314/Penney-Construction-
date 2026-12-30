@@ -235,6 +235,12 @@ test("an unbilled accepted quote is carried only by a current settled note on it
   assert.equal(blocked({ ...carry, refs: { "lines:glass": register["lines:glass"] } }), true);
   assert.equal(blocked(carry), false);
   assert.deepEqual(readiness(snapshot, [verified(snapshot), resolution(snapshot), carry]), []);
+  // Accepted without a budget line: the note must still name one and cite the quote.
+  snapshot.records.quotes[0].estimate_line_item_id = null;
+  const refs = { "quotes:quote": sourceRegister(snapshot)["quotes:quote"] };
+  assert.equal(blocked({ ...carry, line_id: null, refs }), true);
+  assert.equal(blocked({ ...carry, refs: {} }), true);
+  assert.equal(blocked({ ...carry, refs }), false);
 });
 
 test("resolved coverage cannot dismiss calculated financial and labor faults", () => {
