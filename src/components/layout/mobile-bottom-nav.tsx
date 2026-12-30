@@ -114,7 +114,7 @@ export function MobileBottomNav({
               aria-label="Open AI assistant"
               className={cn("flex h-14 w-14 -mt-5 items-center justify-center rounded-full text-white shadow-lg active:scale-90 transition-transform", robot ? "bg-[#434343] ring-2 ring-[#FF6200]" : "bg-gradient-to-br from-amber-500 to-amber-700 shadow-amber-600/40")}
             >
-              {robot ? <PenneyBot className="h-11 w-11" /> : <Sparkles className="h-6 w-6" />}
+              {robot ? <PenneyBot className="h-full w-full" /> : <Sparkles className="h-6 w-6" />}
             </button>
           </div>
 

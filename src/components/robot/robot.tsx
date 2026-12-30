@@ -179,7 +179,7 @@ export function Robot({ hideButton = false }: { hideButton?: boolean }) {
   if (mode === "off") return hideButton ? null : (
     <button {...OURS} type="button" aria-label={`Talk to the ${NAME}`} title={NAME} onClick={() => window.dispatchEvent(new CustomEvent("open-ai-chat"))}
       className="fixed bottom-6 right-6 z-40 hidden h-16 w-16 items-center justify-center rounded-full bg-[#434343] text-white shadow-lg ring-2 ring-[#FF6200] transition-transform hover:scale-105 active:scale-95 md:flex">
-      <PenneyBot className="h-12 w-12" />
+      <PenneyBot className="h-full w-full" />
       {busy && <span aria-hidden className="absolute -inset-1.5 animate-spin rounded-full border-[3px] border-transparent border-t-[#FF6200]" />}
       {talk.waiting && <span className="absolute -right-0.5 -top-0.5 h-4 w-4 rounded-full bg-destructive ring-2 ring-background"><span className="sr-only">Waiting for your yes</span></span>}
     </button>
