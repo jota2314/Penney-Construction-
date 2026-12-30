@@ -2476,7 +2476,7 @@ function BackToTopButton() {
       type="button"
       onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
       aria-label="Back to top"
-      className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom,1rem))] right-4 z-40 flex h-11 w-11 items-center justify-center rounded-full border bg-card/90 text-foreground shadow-lg backdrop-blur transition-transform hover:scale-105 active:scale-95 md:bottom-24 md:right-6"
+      className="fixed bottom-[calc(9.75rem+env(safe-area-inset-bottom))] right-[1.125rem] z-40 flex h-11 w-11 items-center justify-center rounded-full border bg-card/90 text-foreground shadow-lg backdrop-blur transition-transform hover:scale-105 active:scale-95 md:bottom-24 md:right-6"
     >
       <ArrowUp className="h-5 w-5" />
     </button>

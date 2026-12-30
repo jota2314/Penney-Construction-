@@ -45,6 +45,7 @@ export default async function TodosPage({
       <Header title="Todos" backHref="/command-center" />
       <div className="flex flex-1 flex-col gap-6 p-4 sm:p-6 min-w-0 overflow-auto">
         <TodosList
+          key={params.new === "1" ? "new" : "list"}
           todos={todos}
           projects={projects}
           currentUserId={user.id}

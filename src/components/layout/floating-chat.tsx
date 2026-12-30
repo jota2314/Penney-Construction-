@@ -18,22 +18,22 @@ const AIChatPanel = dynamic(
 const Robot = dynamic(() => import("@/components/robot/robot").then((m) => m.Robot), { ssr: false });
 
 /** The new assistant for the people in lib/robot/access.ts; the older chat for everyone else. */
-export function FloatingChat({ robot = false }: { robot?: boolean }) {
-  return robot ? <FloatingRobot /> : <OlderChat />;
+export function FloatingChat({ robot = false, onPhone = false }: { robot?: boolean; /** Show the older chat's button on phones too (the crew has it in the bottom bar). */ onPhone?: boolean }) {
+  return robot ? <FloatingRobot /> : <OlderChat onPhone={onPhone} />;
 }
 
 function FloatingRobot() {
   const pathname = usePathname();
   // That page has its own chat about the open email.
   if (/\/command-center\/email\//.test(pathname)) return null;
-  return <Robot hideButton={pathname === "/command-center/emails"} />;
+  return <Robot besideChat={pathname === "/command-center/emails"} />;
 }
 
 /**
  * Floating AI chat bubble — visible on every page.
  * Auto-detects the current project from the URL and passes context to the AI.
  */
-function OlderChat() {
+function OlderChat({ onPhone }: { onPhone: boolean }) {
   const [chatOpen, setChatOpen] = useState(false);
   // Mount the panel on first open and keep it mounted afterwards, so the
   // chunk is never fetched until the user actually wants the chat, but the
@@ -117,7 +117,7 @@ function OlderChat() {
         />
       )}
       {!chatOpen && !isEmailsInbox && (
-        <AIChatTrigger onClick={() => setChatOpen(true)} />
+        <AIChatTrigger onClick={() => setChatOpen(true)} className={onPhone ? "flex bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-3 md:bottom-6 md:right-6" : undefined} />
       )}
     </>
   );

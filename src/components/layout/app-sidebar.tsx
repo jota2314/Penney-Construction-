@@ -7,6 +7,7 @@ import {
   SidebarHeader,
   SidebarRail,
 } from "@/components/ui/sidebar";
+import { QuickAddButton } from "./quick-add";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
 import { NAV_GROUPS } from "@/lib/constants/nav-items";
@@ -49,6 +50,7 @@ export function AppSidebar({
             className="h-8 w-8 rounded-md object-contain bg-white dark:bg-white/10"
           />
         </div>
+        <div className="px-3 pb-1 group-data-[collapsible=icon]:px-1"><QuickAddButton wide /></div>
       </SidebarHeader>
 
       <SidebarContent>

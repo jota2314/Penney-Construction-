@@ -2,6 +2,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { FloatingChat } from "@/components/layout/floating-chat";
+import { QuickAdd } from "@/components/layout/quick-add";
 import { UploadQueueBanner } from "@/components/schedule/upload-queue-banner";
 import { ImpersonationBanner } from "@/components/layout/impersonation-banner";
 import { PullToRefresh } from "@/components/ui/pull-to-refresh";
@@ -47,10 +48,11 @@ export default async function AppLayout({
       <MobileBottomNav
         role={user.profile?.role ?? null}
         email={user.profile?.email ?? user.email}
-        robot={robot}
       />
       {/* Floating AI chat — available on every page */}
-      <FloatingChat robot={robot} />
+      <FloatingChat robot={robot} onPhone />
+      {/* What the + button opens */}
+      <QuickAdd viewer={{ role: user.profile?.role ?? null, email: user.profile?.email ?? user.email }} authorName={user.profile?.full_name ?? undefined} />
       {/* Background upload progress for daily-log photos — survives
           composer dismiss and route navigation. */}
       <UploadQueueBanner />

@@ -163,7 +163,8 @@ export function JobClockInSheet({
   // posted. Off the clock, fall back to the last selected job for fast,
   // repeated field logs.
   useEffect(() => {
-    if (intent === "clock") return;
+    // Opened from a job's own page: that job is the one.
+    if (intent === "clock" || initialJob) return;
     let cancelled = false;
     Promise.all([getMyClockedInJob(), intent === "update" ? getMyPendingDailyReports() : Promise.resolve([])])
       .then(([clockedInJob, reports]) => {
@@ -184,7 +185,7 @@ export function JobClockInSheet({
     return () => {
       cancelled = true;
     };
-  }, [intent]);
+  }, [initialJob, intent]);
 
   useEffect(() => {
     if (intent !== "punch" || !composeOpen) return;

@@ -7,7 +7,6 @@ import {
   FolderKanban,
   Mail,
   Clock,
-  Sparkles,
   MoreHorizontal,
   type LucideIcon,
 } from "lucide-react";
@@ -15,16 +14,13 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { NAV_GROUPS, isNavActive } from "@/lib/constants/nav-items";
 import { canAccessPath } from "@/lib/auth/role-access";
-import { PenneyBot } from "@/components/robot/penney-bot";
+import { QuickAddButton } from "@/components/layout/quick-add";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-inset";
 
 export function MobileBottomNav({
   role,
   email,
-  robot = false,
 }: {
-  /** Has the new assistant: its robot is on the middle button. */
-  robot?: boolean;
   role?: string | null;
   email?: string | null;
 }) {
@@ -42,7 +38,7 @@ export function MobileBottomNav({
     <>
       {/* More menu overlay */}
       {moreOpen && (
-        <div className="fixed inset-0 z-40 md:hidden" onClick={() => setMoreOpen(false)}>
+        <div className="fixed inset-0 z-[45] md:hidden" onClick={() => setMoreOpen(false)}>
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
           <div
             id="mobile-more-navigation"
@@ -103,19 +99,9 @@ export function MobileBottomNav({
           {/* 2 - Projects */}
           <NavTab title="Projects" url="/projects" icon={FolderKanban} active={isActive("/projects")} />
 
-          {/* 3 - Center FAB */}
+          {/* 3 - Add something. The robot floats on the right side of the screen. */}
           <div className="flex items-center justify-center">
-            <button
-              onClick={() => {
-                window.dispatchEvent(
-                  new CustomEvent("open-ai-chat")
-                );
-              }}
-              aria-label="Open AI assistant"
-              className={cn("flex h-14 w-14 -mt-5 items-center justify-center rounded-full text-white shadow-lg active:scale-90 transition-transform", robot ? "bg-[#434343] ring-2 ring-[#FF6200]" : "bg-gradient-to-br from-amber-500 to-amber-700 shadow-amber-600/40")}
-            >
-              {robot ? <PenneyBot className="h-full w-full" /> : <Sparkles className="h-6 w-6" />}
-            </button>
+            <QuickAddButton />
           </div>
 
           {/* 4 - Email */}
