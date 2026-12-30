@@ -3,6 +3,7 @@ import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuth } from "@/lib/auth/require-auth";
+import type { AuthUser } from "@/types/auth";
 import { canRunJobAudit, canSeeBoardMoney } from "@/lib/auth/role-access";
 import { financialRows, loadLaborLedger } from "@/lib/crew/load-labor-ledger";
 import { pickCurrentEstimate } from "@/lib/estimates/current";
@@ -23,14 +24,17 @@ import {
   type CollectionRow,
 } from "./workspace-model";
 
-export const getFinanceWorkspace = cache(async (finalProjectId?: string) => {
-  const user = await requireAuth();
+/** `serviceActor`: a caller a service route already verified for this one job. */
+export const getFinanceWorkspace = cache(async (finalProjectId?: string, serviceActor?: AuthUser) => {
+  if (serviceActor && !finalProjectId) throw new Error("Choose one job.");
+  const user = serviceActor ?? await requireAuth();
   // PMs only through a single-job audit call (the audit route returns that
   // job alone); the company-wide workspace stays with the money viewers.
   const role = user.profile?.role;
   if (!canSeeBoardMoney(role) && !(finalProjectId && canRunJobAudit(role)))
     throw new Error("Office financial access required.");
-  const db = await createClient();
+  const service = serviceActor ? createAdminClient() : undefined;
+  const db = service ?? await createClient();
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/New_York",
     year: "numeric",
@@ -107,7 +111,7 @@ export const getFinanceWorkspace = cache(async (finalProjectId?: string) => {
         .order("id")
         .range(f, t),
     ),
-    loadLaborLedger(db),
+    loadLaborLedger(db, !!service),
     // Saved review snapshots are service-only. After the office gate above,
     // expose only their project/date index, never raw source registers.
     financialRows((f, t) =>
@@ -346,7 +350,7 @@ export const getFinanceWorkspace = cache(async (finalProjectId?: string) => {
     }
     try {
       const [current, snapshot, evidence] = await Promise.all([
-        getJobOverheadAllocation(job.id),
+        getJobOverheadAllocation(job.id, service),
         loadSnapshot(user.id, job.id),
         financialRows((f, t) => createAdminClient().from("job_review_evidence").select("*").eq("project_id", job.id).order("id").range(f, t)),
       ]);

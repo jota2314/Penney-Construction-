@@ -18,6 +18,8 @@ const FILE = "40000000-0000-4000-8000-000000000004";
 const FINAL = "50000000-0000-4000-8000-000000000005";
 const TODAY = "2026-10-14";
 const NOW = `${TODAY}T16:00:00Z`;
+const loadTs = path => { const exports = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, module: { exports }, require: () => ({}) }); return exports; };
+const roleAccess = loadTs("../src/lib/auth/role-access.ts");
 const fingerprint = value => JSON.stringify(value);
 class FixedDate extends Date {
   constructor(...args) { super(...(args.length ? args : [NOW])); }
@@ -50,6 +52,7 @@ function harness() {
     result() {
       let data, error = null;
       if (this.table === "job_review_evidence") data = state.evidence;
+      else if (this.table === "projects") data = { assigned_pm: state.assignedPm };
       else if (this.table === "project_files") data = state.snapshot.records.project_files;
       else if (this.table === "project_finance_records") { data = state.head; error = state.headError; }
       else if (this.table === "job_review_runs") {
@@ -76,7 +79,8 @@ function harness() {
     zod: { z },
     "@/lib/auth/get-user": { getUser: async () => state.user },
     "@/lib/supabase/admin": { createAdminClient: () => db },
-    "@/lib/auth/role-access": { canSeeBoardMoney: role => ["owner", "precon_manager", "office_admin"].includes(role) },
+    "@/lib/auth/role-access": roleAccess,
+    "@/lib/finance/audit-service-caller": { serviceCaller: async () => state.serviceUser },
     "@/lib/job-review/service": {
       loadSnapshot: async (actor, project) => { assert.equal(actor, ACTOR); assert.equal(project, PROJECT); state.calls.snapshot++; return structuredClone(state.snapshot); },
       reviewJob: async () => { state.calls.review++; return structuredClone(state.review); },
@@ -95,11 +99,12 @@ function harness() {
     if (!(name in modules)) throw new Error(`Unmocked route dependency: ${name}`);
     return modules[name];
   }, Date: FixedDate, Intl, Error, console }, { filename: "finance-audit-route.cjs" });
-  async function post(body, origin = "https://penney.test") {
-    const response = await exports.POST({ headers: new Headers({ origin }), nextUrl: new URL("https://penney.test/api/finance-audit"), json: async () => structuredClone(body) });
+  async function post(body, origin = "https://penney.test", headers = { origin }) {
+    const response = await exports.POST({ headers: new Headers(headers), nextUrl: new URL("https://penney.test/api/finance-audit"), json: async () => structuredClone(body) });
     return { status: response.status, headers: response.headers, body: await response.json() };
   }
-  return { state, post };
+  const mcp = body => post(body, undefined, { "x-service-key": "key" });
+  return { state, post, mcp };
 }
 
 const finalize = changes => ({ action: "finalize", project_id: PROJECT, run_id: RUN, closed_on: "2026-09-30", report_file_id: FILE, note: "All original evidence and final obligations were reviewed.", payroll_burden: 10000, overhead_fingerprint: "overhead-v1", overhead_accepted: true, attested: true, ...changes });
@@ -249,4 +254,48 @@ test("reopen appends a reason against the expected final head without modifying 
   assert.equal(state.calls.rpc[0].args.p_expected_head, FINAL);
   assert.equal(state.calls.rpc[0].args.p_run, null);
   assert.deepEqual(state.head, before);
+});
+
+const milton = () => ({ id: ACTOR, email: "manderson@penneyconstructioninc.com", isImpersonating: false, profile: { role: "project_manager", full_name: "Milton Anderson" } });
+
+test("Milton closes his own assigned job through the MCP, with every closing check still on", async () => {
+  const { state, mcp } = harness();
+  state.user = null; state.serviceUser = milton(); state.assignedPm = ACTOR;
+  state.readinessBlockers.push("Resolve finding: missing bill");
+  assert.equal((await mcp(finalize())).status, 409);
+  assert.deepEqual(state.calls.rpc, []);
+  state.readinessBlockers.length = 0;
+  state.overhead.blockers.push("December payroll is missing");
+  assert.equal((await mcp(finalize())).status, 409);
+  assert.deepEqual(state.calls.rpc, []);
+  state.overhead.blockers.length = 0;
+  assert.equal((await mcp(finalize({ payroll_burden: 0 }))).status, 200);
+  assert.equal(state.calls.rpc.length, 1);
+  assert.equal(state.calls.rpc[0].args.p_actor, ACTOR);
+  assert.equal(state.calls.rpc[0].args.p_kind, "final");
+});
+
+test("the MCP close is refused for another PM's job, another PM, a bad key, a reopen and a forecast", async () => {
+  const cases = {
+    unassigned: [s => { s.assignedPm = "someone-else"; }, finalize()],
+    otherPm: [s => { s.serviceUser.email = "hclick@penneyconstructioninc.com"; }, finalize()],
+    badKey: [s => { s.serviceUser = null; }, finalize()],
+    reopen: [s => { s.head = { id: FINAL, kind: "final" }; }, { action: "reopen", project_id: PROJECT, record_id: FINAL, note: "Trying to reopen a job that is closed." }],
+    forecast: [() => {}, { action: "forecast", project_id: PROJECT, run_id: RUN, remaining: 0, note: "Trying to approve a forecast here." }],
+  };
+  for (const [name, [change, body]] of Object.entries(cases)) {
+    const { state, mcp } = harness();
+    state.user = null; state.serviceUser = milton(); state.assignedPm = ACTOR; change(state);
+    assert.equal((await mcp(body)).status, 403, name);
+    assert.deepEqual(state.calls.rpc, [], name);
+  }
+});
+
+test("Milton still cannot close from the browser, and through the MCP he never sees company months", async () => {
+  const { state, post, mcp } = harness();
+  state.user = milton(); state.serviceUser = milton(); state.assignedPm = ACTOR;
+  assert.equal((await post(finalize())).status, 403);
+  const seen = await mcp({ action: "prepare", project_id: PROJECT });
+  assert.equal(seen.status, 200);
+  assert.deepEqual(seen.body.overhead, { allocated: 50000, fingerprint: "overhead-v1", blockers: [] });
 });

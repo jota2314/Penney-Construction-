@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getUser } from "@/lib/auth/get-user";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { canRunJobAudit } from "@/lib/auth/role-access";
+import { canCloseOwnJob, canRunJobAudit } from "@/lib/auth/role-access";
+import { serviceCaller } from "@/lib/finance/audit-service-caller";
 import { loadSnapshot, reviewJob } from "@/lib/job-review/service";
 import { financialRows } from "@/lib/crew/load-labor-ledger";
 import {
@@ -55,19 +56,31 @@ const schema = z.discriminatedUnion("action", [
 ]);
 export async function POST(request: NextRequest) {
   try {
-    if (request.headers.get("origin") !== request.nextUrl.origin)
+    // The Penney MCP calls with the service key and the caller it verified.
+    const viaService = request.headers.get("x-service-key") !== null;
+    if (!viaService && request.headers.get("origin") !== request.nextUrl.origin)
       return NextResponse.json(
         { error: "Same-origin request required." },
         { status: 403 },
       );
-    const user = await getUser();
+    const user = viaService ? await serviceCaller(request) : await getUser();
     if (!user || user.isImpersonating || !canRunJobAudit(user.profile?.role))
       return NextResponse.json(
         { error: "Sign in with your own office account." },
         { status: 403 },
       );
     const input = schema.parse(await request.json());
+    const serviceDb = viaService ? createAdminClient() : undefined;
+    const serviceActor = viaService ? user : undefined;
+    let closesOwnJob = false;
+    if (serviceDb && user.profile?.role === "project_manager") {
+      const { data: own, error } = await serviceDb.from("projects").select("assigned_pm").eq("id", input.project_id).maybeSingle();
+      if (error || !own || own.assigned_pm !== user.id)
+        return NextResponse.json({ error: "That job is not assigned to you." }, { status: 403 });
+      closesOwnJob = canCloseOwnJob({ id: user.id, role: user.profile.role, email: user.email }, own.assigned_pm);
+    }
     if (
+      !(input.action === "finalize" && closesOwnJob) &&
       !["prepare", "status"].includes(input.action) &&
       !["owner", "precon_manager"].includes(user.profile?.role ?? "")
     )
@@ -79,7 +92,7 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       );
     if (input.action === "status") {
-      const workspace = await getFinanceWorkspace(input.project_id);
+      const workspace = await getFinanceWorkspace(input.project_id, serviceActor);
       const job = workspace.jobs.find((j) => j.id === input.project_id);
       if (!job) return NextResponse.json({ error: "Project not found." }, { status: 404 });
       return NextResponse.json({ job, canFinalize: workspace.canFinalize, today: workspace.today, auditError: workspace.auditError }, { headers: { "Cache-Control": "no-store" } });
@@ -117,7 +130,7 @@ export async function POST(request: NextRequest) {
           .order("id", { ascending: false })
           .limit(1)
           .maybeSingle(),
-        getJobOverheadAllocation(input.project_id),
+        getJobOverheadAllocation(input.project_id, serviceDb),
       ]);
       if (head.error)
         throw new Error(
@@ -129,7 +142,10 @@ export async function POST(request: NextRequest) {
           review,
           blockers: [...readiness.blockers, ...overhead.blockers],
           coverageRequirements: finalAuditCoverageRequirements(snapshot),
-          overhead,
+          // A PM sees this job's share, never the company's monthly books.
+          overhead: viaService && user.profile?.role === "project_manager"
+            ? { allocated: overhead.allocated, fingerprint: overhead.fingerprint, blockers: overhead.blockers }
+            : overhead,
           files: files.filter((f) => f.storage_path),
           head: head.data,
         },
@@ -184,7 +200,7 @@ export async function POST(request: NextRequest) {
         "Project records changed or the preview expired. Refresh and check the new numbers.",
       );
     const { review, blockers } = finalAuditReadiness(snapshot, evidence);
-    const workspace = await getFinanceWorkspace(input.project_id);
+    const workspace = await getFinanceWorkspace(input.project_id, serviceActor);
     const job = workspace.jobs.find((j) => j.id === input.project_id);
     if (!job || workspace.auditError)
       throw new Error("Project financial history unavailable.");
@@ -214,7 +230,7 @@ export async function POST(request: NextRequest) {
       payload = { ...payload, remaining: input.remaining };
     } else {
       // The client accepts a displayed basis; it cannot submit its own overhead amount.
-      const overhead = await getJobOverheadAllocation(input.project_id);
+      const overhead = await getJobOverheadAllocation(input.project_id, serviceDb);
       if (overhead.fingerprint !== input.overhead_fingerprint)
         throw new Error("Company overhead or receipts changed. Refresh the audit and review the new allocation.");
       if (overhead.blockers.length || overhead.allocated === null)

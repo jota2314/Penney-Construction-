@@ -3,6 +3,7 @@ import { financialRows as fetchAllRows } from "@/lib/crew/load-labor-ledger";
 import { getUser } from "@/lib/auth/get-user";
 import { canSeeBoardMoney } from "@/lib/auth/role-access";
 import { z } from "zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { cache } from "react";
 import { calculateOverheadAllocation, classifyOverheadBill, overheadReceiptMonth, type OverheadAllocation, type OverheadReceiptSource, type OverheadPayrollSource, type OverheadBillSource, type OverheadProjectSource } from "./overhead-allocation";
 
@@ -195,13 +196,13 @@ export async function getOverheadReport(year = 2026): Promise<OverheadReport> {
 
 // React cache only shares these reads within the current server request. There
 // is no persistent/global cache: another audit request reads current sources.
-const allocationOverheadProjects = cache(async () => {
-  const supabase = await createClient();
+const allocationOverheadProjects = cache(async (service?: SupabaseClient) => {
+  const supabase = service ?? await createClient();
   return fetchAllRows<OverheadProjectSource>((f, t) => supabase.from("projects")
     .select("id,is_overhead").eq("is_overhead", true).order("id").range(f, t));
 });
-const allocationYearSources = cache(async (year: string, overheadIdsKey: string) => {
-  const supabase = await createClient();
+const allocationYearSources = cache(async (year: string, overheadIdsKey: string, service?: SupabaseClient) => {
+  const supabase = service ?? await createClient();
   const overheadIds = JSON.parse(overheadIdsKey) as string[];
   const from = `${year}-01-01`, to = `${Number(year) + 1}-01-01`;
   const [companyReceipts, payroll, bills] = await Promise.all([
@@ -219,24 +220,28 @@ const allocationYearSources = cache(async (year: string, overheadIdsKey: string)
 });
 
 /** Read-only source-backed allocation. The final audit must explicitly accept
- * the monthly receipt basis; this function never sets accounting policy. */
-export async function getJobOverheadAllocation(projectId: string): Promise<OverheadAllocation> {
+ * the monthly receipt basis; this function never sets accounting policy.
+ * `service` is only for a route that already verified the caller and the job;
+ * it must not return the company months to a project manager. */
+export async function getJobOverheadAllocation(projectId: string, service?: SupabaseClient): Promise<OverheadAllocation> {
   if (!z.string().uuid().safeParse(projectId).success) throw new Error("Choose a valid project.");
-  const user = await getUser();
-  if (!user || !canSeeBoardMoney(user.profile?.role)) throw new Error("Company financial access is required to allocate overhead.");
-  const supabase = await createClient();
+  if (!service) {
+    const user = await getUser();
+    if (!user || !canSeeBoardMoney(user.profile?.role)) throw new Error("Company financial access is required to allocate overhead.");
+  }
+  const supabase = service ?? await createClient();
   const [project, jobReceipts, overheadProjects] = await Promise.all([
     supabase.from("projects").select("id").eq("id", projectId).single(),
     fetchAllRows<OverheadReceiptSource>((f, t) => supabase.from("payments_received")
       .select("id,project_id,received_date,amount").eq("project_id", projectId).order("id").range(f, t)),
-    allocationOverheadProjects(),
+    allocationOverheadProjects(service),
   ]);
   if (project.error || !project.data) throw new Error("Project not found or not accessible.");
   // Never restrict the first receipt read to the current year. A historical
   // receipt added later must expand coverage and invalidate the prior audit.
   const years = [...new Set(jobReceipts.map(r => overheadReceiptMonth(r.received_date)?.slice(0, 4)).filter((y): y is string => !!y))].sort();
   const overheadIdsKey = JSON.stringify(overheadProjects.map(p => p.id).sort());
-  const sources = await Promise.all(years.map(year => allocationYearSources(year, overheadIdsKey)));
+  const sources = await Promise.all(years.map(year => allocationYearSources(year, overheadIdsKey, service)));
   const refreshedReceipts = await fetchAllRows<OverheadReceiptSource>((f, t) => supabase.from("payments_received")
     .select("id,project_id,received_date,amount").eq("project_id", projectId).order("id").range(f, t));
   if (JSON.stringify(jobReceipts) !== JSON.stringify(refreshedReceipts)) throw new Error("Job receipts changed while loading overhead; refresh the audit.");

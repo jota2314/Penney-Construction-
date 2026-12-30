@@ -14,8 +14,9 @@ export async function financialRows<T>(factory: (from: number, to: number) => Pr
   }
 }
 
-export async function loadLaborLedger(db: SupabaseClient) {
-  if (!await getUser()) throw new Error('Not authenticated');
+/** `verified`: the caller was already checked by a service route (no browser session). */
+export async function loadLaborLedger(db: SupabaseClient, verified = false) {
+  if (!verified && !await getUser()) throw new Error('Not authenticated');
   const [logs, employees, history, projects, phases] = await Promise.all([
     financialRows((f,t) => db.from('daily_logs').select('id,author_id,project_id,schedule_phase_id,estimate_line_item_id,started_at,ended_at,status,kind,clock_in_on_site,clock_in_distance_m').order('id').range(f,t)),
     financialRows((f,t) => db.from('employees').select('id,profile_id,first_name,last_name,hourly_rate').order('id').range(f,t)),

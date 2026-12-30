@@ -359,6 +359,24 @@ export const JOB_AUDIT_ROLES: readonly string[] = [
   "project_manager",
 ];
 
+/**
+ * PMs who may close their own assigned jobs through the Penney MCP (Jorge,
+ * 12/30). Closing only: forecasts and reopening stay owner + precon. Keep in
+ * step with append_project_finance_record(), the real gate.
+ */
+export const JOB_CLOSER_PM_EMAILS: readonly string[] = [
+  "manderson@penneyconstructioninc.com",
+];
+
+export function canCloseOwnJob(
+  viewer: { id: string; role?: UserRole | string | null; email?: string | null },
+  assignedPm: string | null | undefined,
+): boolean {
+  return viewer.role === "project_manager"
+    && !!assignedPm && assignedPm === viewer.id
+    && JOB_CLOSER_PM_EMAILS.includes(viewer.email?.trim().toLowerCase() ?? "");
+}
+
 export function canRunJobAudit(role: UserRole | string | null | undefined): boolean {
   return !!role && JOB_AUDIT_ROLES.includes(role);
 }
