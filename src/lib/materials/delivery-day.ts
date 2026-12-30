@@ -30,7 +30,7 @@ export async function runDeliveryDay(
   const [orders, steps, staff, jorge, test] = await Promise.all([
     admin.from("material_orders")
       .select("id, status, drop_off, to_shop, projects(name), material_order_items(item_name)")
-      .eq("needed_by", day).in("status", ["pending", "approved", "ready"]).order("created_at"),
+      .eq("needed_by", day).is("test_for", null).in("status", ["pending", "approved", "ready"]).order("created_at"),
     admin.from("schedule_phases")
       .select("name, projects!inner(name, status)")
       .eq("start_date", day).neq("status", "completed").ilike("name", "%deliver%")

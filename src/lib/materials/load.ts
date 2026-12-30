@@ -114,9 +114,10 @@ async function withPictures(supabase: SupabaseClient, orders: OrderRow[]): Promi
     }))]));
 }
 
-/** Every order Rick still has to deal with. */
-export async function loadRun(supabase: SupabaseClient): Promise<RunOrder[]> {
-  const { data, error } = await supabase.from("material_orders").select(ORDER_ROW)
+/** Every order Rick still has to deal with, or only somebody's practice orders. */
+export async function loadRun(supabase: SupabaseClient, practiceFor: string | null = null): Promise<RunOrder[]> {
+  const all = supabase.from("material_orders").select(ORDER_ROW);
+  const { data, error } = await (practiceFor ? all.eq("test_for", practiceFor) : all.is("test_for", null))
     .in("status", ["pending", "approved", "ready"])
     .order("needed_by", { ascending: true, nullsFirst: false }).order("created_at").limit(100);
   if (error) throw new Error("Orders could not load");

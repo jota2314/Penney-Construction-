@@ -21,6 +21,8 @@ export interface OrderActor {
 export const orderShape = z.object({
   projectId: z.string().uuid(),
   said: z.string().max(6000),
+  /** Only the person sending it sees it, and Rick's alerts come to them. */
+  practice: z.boolean().optional(),
   draft: z.object({
     neededBy: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
     urgent: z.boolean(),
@@ -107,6 +109,7 @@ export async function saveOrder(
     const { data: order, error } = await me.db.from("material_orders").insert({
       project_id: trip.projectId,
       to_shop: trip.toShop,
+      ...(input.practice ? { test_for: me.id } : {}),
       needed_by: draft.neededBy,
       priority: draft.urgent ? "urgent" : "normal",
       delivery_method: "deliver_to_site",

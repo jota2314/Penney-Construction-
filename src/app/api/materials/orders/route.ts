@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadRun } from "@/lib/materials/load";
 import { approveOrder, deliverOrder, orderShape, planOrder, saveOrder, type OrderActor } from "@/lib/materials/orders";
+import { photoLink } from "@/lib/materials/order-photos";
 import { mapsLink, STORES } from "@/lib/materials/stores";
 
 export const runtime = "nodejs";
@@ -13,11 +14,13 @@ export const runtime = "nodejs";
  * x-service-key + x-penney-actor (the verified caller's profile id), the same
  * handshake as /api/change-orders. The app itself uses the server actions.
  *
+ * photo_link: a page where pictures get added to a sent order.
  * run: every open order, line by line. preview: how an order would split, nothing
  * saved. create, approve and deliver do exactly what the buttons in the app do.
  */
 const inputs = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("run") }).strict(),
+  z.object({ action: z.literal("run"), practice: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal("photo_link"), order_id: z.string().uuid() }).strict(),
   z.object({ action: z.literal("preview"), order: orderShape }).strict(),
   z.object({ action: z.literal("create"), order: orderShape }).strict(),
   z.object({ action: z.literal("approve"), order_id: z.string().uuid() }).strict(),
@@ -52,13 +55,21 @@ export async function POST(request: NextRequest) {
   const input = parsed.data;
 
   if (input.action === "run") {
-    const orders = await loadRun(me.db).catch(() => null);
+    const orders = await loadRun(me.db, input.practice ? me.id : null).catch(() => null);
     if (!orders) return refuse("Orders could not load.", 500);
     const stores = new Set(orders.flatMap((o) => o.lines.map((l) => l.store)).filter((s): s is string => !!s));
     return NextResponse.json({
       orders,
       directions: Object.fromEntries([...stores].map((s) => [s, mapsLink(s)])),
       stores: STORES.map(({ name, sells }) => ({ name, sells })),
+    });
+  }
+  if (input.action === "photo_link") {
+    const { data: order } = await me.db.from("material_orders").select("order_number, status, test_for, projects(name)").eq("id", input.order_id).maybeSingle();
+    if (!order || (order.test_for && order.test_for !== me.id)) return refuse("No order with that id.", 404);
+    if (!["pending", "approved"].includes(order.status)) return refuse("Rick has already finished that order. Send a new one.", 409);
+    return NextResponse.json({
+      order: order.order_number, job: (order.projects as unknown as { name: string } | null)?.name ?? null, url: photoLink(input.order_id, me.id),
     });
   }
   if (input.action === "approve") {
@@ -93,7 +104,7 @@ export async function POST(request: NextRequest) {
 
   if (input.action === "create") {
     const { error, ...saved } = await saveOrder(me, input.order);
-    return error ? refuse(error, 500) : NextResponse.json({ ...saved, job: job.name });
+    return error ? refuse(error, 500) : NextResponse.json({ ...saved, job: job.name, photosUrl: saved.id ? photoLink(saved.id, me.id) : null });
   }
   const plan = await planOrder(me, input.order);
   if (!plan.orders) return refuse(plan.error, 500);
