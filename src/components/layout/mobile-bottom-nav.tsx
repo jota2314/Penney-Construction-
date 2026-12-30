@@ -15,12 +15,16 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { NAV_GROUPS, isNavActive } from "@/lib/constants/nav-items";
 import { canAccessPath } from "@/lib/auth/role-access";
+import { PenneyBot } from "@/components/robot/penney-bot";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-inset";
 
 export function MobileBottomNav({
   role,
   email,
+  robot = false,
 }: {
+  /** Has the new assistant: its robot is on the middle button. */
+  robot?: boolean;
   role?: string | null;
   email?: string | null;
 }) {
@@ -108,9 +112,9 @@ export function MobileBottomNav({
                 );
               }}
               aria-label="Open AI assistant"
-              className="flex h-14 w-14 -mt-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-500 to-amber-700 text-white shadow-lg shadow-amber-600/40 active:scale-90 transition-transform"
+              className={cn("flex h-14 w-14 -mt-5 items-center justify-center rounded-full text-white shadow-lg active:scale-90 transition-transform", robot ? "bg-[#434343] ring-2 ring-[#FF6200]" : "bg-gradient-to-br from-amber-500 to-amber-700 shadow-amber-600/40")}
             >
-              <Sparkles className="h-6 w-6" />
+              {robot ? <PenneyBot className="h-11 w-11" /> : <Sparkles className="h-6 w-6" />}
             </button>
           </div>
 

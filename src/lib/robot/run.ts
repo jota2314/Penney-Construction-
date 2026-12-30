@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CLAUDE_OPUS_5_6, logAiUsage } from "@/lib/ai/claude";
-import { APP_TOOLS, appCard, appEffect, isApp, runApp, type App } from "./app-tools";
+import { APP_TOOLS, appCard, appEffect, isApp, mailBlocked, runApp, type App } from "./app-tools";
 import { cardFor, NoCard } from "./card";
 import { callTool, failed, listTools, type Connector, type Result } from "./connector";
 import { OPEN_SCREEN, OWN_TOOLS, placeOf, runOwn } from "./own-tools";
@@ -61,7 +61,7 @@ export async function robot(ask: RobotAsk, emit: (e: RobotEvent) => void, d: Dep
 
   const doIt = async (call: Use, args: Args, how: Effect, tapped: boolean) => {
     emit({ type: "status", text: `${plain(call.name)}…` });
-    const r = isOwn(call.name) ? await runOwn(call.name, args, connector, db)  : isApp(call.name) ? await runApp(call.name, args, d) : await callTool(connector, call.name, args, AbortSignal.timeout(180_000));
+    const r = isOwn(call.name) ? await runOwn(call.name, args, connector, db) : isApp(call.name) ? await runApp(call.name, args, d) : (await mailBlocked(args, d)) ?? await callTool(connector, call.name, args, AbortSignal.timeout(180_000));
     if (how !== "read") {
       emit({ type: "did", ok: r.ok, text: r.ok ? plain(call.name) : `${plain(call.name)}: ${r.error}` });
       await log("did", JSON.stringify(args), call.name, r.ok, tapped);

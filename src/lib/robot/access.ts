@@ -1,9 +1,8 @@
 /**
- * Who has the new assistant. It starts with Jorge; everyone else keeps the older chat.
- * Add an email here to give it to somebody, or set OPEN_TO_OFFICE to give it to the whole office.
+ * Who has the new assistant: the whole office (Jorge, 12/30). Set OPEN_TO_OFFICE to false to leave it to TESTERS only.
  * Field crew never get it: the connector it works through is for the office.
  */
-const OPEN_TO_OFFICE = false;
+const OPEN_TO_OFFICE: boolean = true;
 const TESTERS = new Set(["jbetancur@penneyconstructioninc.com", "jorgebetancurfx@gmail.com"]);
 const OFFICE_ROLES = new Set(["owner", "precon_manager", "project_manager", "office_admin"]);
 

@@ -243,6 +243,41 @@ async function mayUse(name: string, a: Args, { db, who }: AppDeps) {
   throw new Stop("That is money the app only shows to owners, precon and office admins, or to the project manager on their own job.");
 }
 
+const JORGE = ["jbetancur@penneyconstructioninc.com", "jorgebetancurfx@gmail.com"];
+const JOB_PMS = ["manderson@penneyconstructioninc.com", "hclick@penneyconstructioninc.com"];
+const plainText = (v: unknown) => String(v ?? "").replace(/[,()"\\%*:]/g, "").replace(/_/g, "\\_");
+const ownMail = (who: AppDeps["who"]) => [`created_by.eq.${who.id}`, ...(who.email ? [`to_email.ilike.%${plainText(who.email)}%`] : [])];
+/**
+ * Whose email this person may read, the same as the connector's search_job_emails: owners and Jorge every mailbox, precon
+ * and office admins their own and what is filed to a job, Milton and Howie their own and their jobs', others their own.
+ * The database itself lets any signed-in person read every email, so this is what keeps it. Null means all.
+ */
+async function mailScope({ db, who }: Pick<AppDeps, "db" | "who">): Promise<string | null> {
+  const email = (who.email ?? "").toLowerCase();
+  if (who.role === "owner" || JORGE.includes(email)) return null;
+  const may = ownMail(who);
+  if (who.role === "precon_manager" || who.role === "office_admin") may.push("project_id.not.is.null");
+  else if (JOB_PMS.includes(email)) {
+    const jobs = await rows(db.from("projects").select("id,customer:customers(email)").eq("assigned_pm", who.id).limit(1000));
+    if (jobs.length) may.push(`project_id.in.(${jobs.map((j) => j.id).join(",")})`);
+    for (const c of new Set(jobs.map((j) => plainText((j.customer as Args | null)?.email)).filter((e) => e.includes("@")))) may.push(`from_email.ilike.${c}`, `to_email.ilike.%${c}%`);
+  }
+  return may.join(",");
+}
+/** The connector opens any email by its id, so the id is checked here first. Undefined means go ahead. */
+export async function mailBlocked(args: Args, d: Pick<AppDeps, "db" | "who">): Promise<Result | undefined> {
+  const asked = ([["email_id", "id"], ["gmail_message_id", "gmail_message_id"], ["message_id", "gmail_message_id"]] as const).filter(([k]) => args[k] !== undefined);
+  if (!asked.length) return;
+  try {
+    const scope = await mailScope(d);
+    if (scope === null) return;
+    for (const [k, col] of asked) {
+      const seen = await rows(d.db.from("inbox_emails").select("id").eq(col, String(args[k])).or(scope).limit(1));
+      if (!seen.length) return bad("That email is in someone else's mailbox, so it cannot be opened here.");
+    }
+  } catch (e) { if (e instanceof Stop) return bad(e.message); throw e; }
+}
+
 /** What the person reads before they say yes, taken from the app and not from the assistant. */
 export async function appCard(callId: string, name: string, a: Args, d: AppDeps): Promise<Card> {
   const card = (title: string, button: string, r: (Row | undefined | false)[], warning?: string): Card => ({ id: callId, tool: name, title, rows: r.filter((x): x is Row => Boolean(x && x.value)), button, ...(warning ? { warning } : {}) });
@@ -315,7 +350,9 @@ async function run(name: string, a: Args, { app, db, who }: AppDeps): Promise<Re
       if (a.way === "sent") q = q.ilike("from_email", `%@${OURS}%`);
       if (a.way === "received") q = q.not("from_email", "ilike", `%@${OURS}%`);
       // created_by is the mailbox it was read from. mailbox_ids stopped being filled in, so it is not used.
-      if (a.mine) q = q.or([`created_by.eq.${who.id}`, ...words(who.email).slice(0, 1).map((w) => `to_email.ilike.%${w}%`)].join(","));
+      if (a.mine) q = q.or(ownMail(who).join(","));
+      const scope = await mailScope({ db, who });
+      if (scope !== null) q = q.or(scope);
       if (a.open_only) q = q.eq("is_processed", false).eq("is_dismissed", false);
       const found = await rows(q);
       return good({ count: found.length, ...(found.length === limit ? { more: "There may be more. Narrow it or raise limit." } : {}), emails: found.map((e) => ({
@@ -327,6 +364,9 @@ async function run(name: string, a: Args, { app, db, who }: AppDeps): Promise<Re
       const ids = list(a.email_ids).map((x) => id(x, "email_id"));
       const patch = { ...(a.mark === "done" ? { is_processed: true, is_dismissed: false } : a.mark === "clear" ? { is_dismissed: true, is_processed: false } : a.mark === "reopen" ? { is_processed: false, is_dismissed: false } : {}), ...(a.project_id ? { project_id: String((await job(db, a.project_id)).id) } : {}) };
       if (!ids.length || ids.length > 100 || !Object.keys(patch).length) return bad("Say which emails (up to 100) and what to do with them.");
+      const scope = a.mark ? ownMail(who).join(",") : await mailScope({ db, who });
+      const seen = scope === null ? ids : (await rows(db.from("inbox_emails").select("id").in("id", ids).or(scope))).map((e) => String(e.id));
+      if (seen.length !== new Set(ids).size) return bad("Some of those emails are in someone else's mailbox. Nothing was changed.");
       const done = await rows(db.from("inbox_emails").update(patch).in("id", ids).select("id"));
       return done.length === ids.length ? good({ changed: done.length }) : bad(`Only ${done.length} of ${ids.length} emails could be changed.`);
     }

@@ -25,6 +25,7 @@ export default async function AppLayout({
   children: React.ReactNode;
 }) {
   const user = await requireAuth();
+  const robot = canUseRobot({ email: user.email || user.realProfile?.email, role: user.realProfile?.role, isImpersonating: user.isImpersonating });
 
   return (
     <FeedPermissionsProvider canManage={canManageFeed(user.email)}>
@@ -46,9 +47,10 @@ export default async function AppLayout({
       <MobileBottomNav
         role={user.profile?.role ?? null}
         email={user.profile?.email ?? user.email}
+        robot={robot}
       />
       {/* Floating AI chat — available on every page */}
-      <FloatingChat robot={canUseRobot({ email: user.email || user.realProfile?.email, role: user.realProfile?.role, isImpersonating: user.isImpersonating })} />
+      <FloatingChat robot={robot} />
       {/* Background upload progress for daily-log photos — survives
           composer dismiss and route navigation. */}
       <UploadQueueBanner />

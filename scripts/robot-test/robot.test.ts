@@ -132,7 +132,8 @@ test("screens: the app's own only", () => {
 test("who has it", () => {
   assert.ok(canUseRobot({ email: "JBetancur@penneyconstructioninc.com", role: "precon_manager" }));
   assert.ok(!canUseRobot({ email: "jbetancur@penneyconstructioninc.com", role: "precon_manager", isImpersonating: true }));
-  assert.ok(!canUseRobot({ email: "someone@penneyconstructioninc.com", role: "owner" }));
+  for (const role of ["owner", "office_admin", "project_manager"]) assert.ok(canUseRobot({ email: "someone@penneyconstructioninc.com", role }));
+  for (const role of ["field", "", null]) assert.ok(!canUseRobot({ email: "someone@penneyconstructioninc.com", role }));
   assert.ok(!canUseRobot({ email: "jbetancur@penneyconstructioninc.com", role: "field" }));
 });
 const list = process.argv[2];

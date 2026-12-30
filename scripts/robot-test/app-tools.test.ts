@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { callTool } from "../../src/lib/robot/connector";
-import { appCard, appEffect, runApp, type AppDeps } from "../../src/lib/robot/app-tools";
+import { appCard, appEffect, mailBlocked, runApp, type AppDeps } from "../../src/lib/robot/app-tools";
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 type R = Record<string, unknown>;
+let scopes: string[] = [], hidden = false;
 let T: Record<string, R[]>, sent: { url: string; method: string; body?: R }[], acts: unknown[][], event: R | null, bids: R;
 const like = (v: unknown, p: string) => new RegExp(`^${p.replace(/\\(.)/g, "$1").replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*")}$`, "i").test(String(v ?? ""));
 /** Just enough of the database to run the tools against. */
 function table(name: string) {
   let out = [...(T[name] ?? [])], patch: R | null = null;
   const q: R = {
-    select: () => q, order: () => q, is: () => q, limit: (n: number) => { out = out.slice(0, n); return q; }, contains: () => q, or: () => q, not: () => q,
+    select: () => q, order: () => q, is: () => q, limit: (n: number) => { out = out.slice(0, n); return q; }, contains: () => q, or: (f: string) => { scopes.push(f); if (hidden) out = []; return q; }, not: () => q,
     eq: (k: string, v: unknown) => { if (!k.includes(".")) out = out.filter((r) => r[k] === v); return q; },
     in: (k: string, v: unknown[]) => { out = out.filter((r) => v.includes(r[k])); return q; },
     ilike: (k: string, v: string) => { out = out.filter((r) => like(r[k], v)); return q; },
@@ -37,6 +38,7 @@ const d = { db: { from: table }, who: { id: U(1), role: "owner" }, app: {
 const writes = () => sent.filter((s) => s.method !== "GET");
 const said = (c: { rows: { label: string; value: string }[] }) => Object.fromEntries(c.rows.map((r) => [r.label, r.value]));
 beforeEach(() => {
+  scopes = []; hidden = false;
   sent = []; acts = []; bids = { sent: 2, results: [{ name: "Ace", success: true }, { name: "Bolt", success: true }] };
   event = { id: "abcde1", summary: "Walk", start: { dateTime: "2027-01-05T10:00:00-05:00" }, end: { dateTime: "2027-01-05T11:30:00-05:00" }, attendees: [{ email: "me@p.com", self: true }, { email: "Ann@x.com", responseStatus: "accepted" }] };
   T = {
@@ -146,4 +148,20 @@ test("a login check that stalled is asked again; any other failure is not", asyn
     assert.equal((await callTool({ url: "x", token: "t" }, "save_record", {})).ok, false);
     assert.equal(calls, 1);
   } finally { globalThis.fetch = real; }
+});
+test("email: each person reaches only the mail they may read", async () => {
+  const as = (role: string, email: string) => ({ ...d, who: { id: U(9), role, email } });
+  const scope = async (who: AppDeps) => { scopes = []; assert.ok((await runApp("search_emails", {}, who)).ok); return scopes.join(); };
+  assert.equal(await scope(as("owner", "o@p.com")), "");
+  assert.equal(await scope(as("office_admin", "l_r@p.com")), `created_by.eq.${U(9)},to_email.ilike.%l\\_r@p.com%,project_id.not.is.null`);
+  assert.equal(await scope(as("project_manager", "rick@p.com")), `created_by.eq.${U(9)},to_email.ilike.%rick@p.com%`);
+  T.projects[0].assigned_pm = U(9); T.projects[0].customer = { email: "ann@x.com" };
+  assert.match(await scope(as("project_manager", "hclick@penneyconstructioninc.com")), new RegExp(`project_id\\.in\\.\\(${U(10)}\\).*from_email\\.ilike\\.ann@x\\.com`));
+  hidden = true;
+  const rick = as("project_manager", "rick@p.com");
+  for (const a of [{ email_id: U(71) }, { gmail_message_id: "g" }, { message_id: "g" }]) assert.match((await mailBlocked(a, rick))!.error!, /someone else/);
+  assert.equal(await mailBlocked({ email_id: U(71) }, as("owner", "o@p.com")), undefined);
+  assert.equal(await mailBlocked({ project_id: U(10) }, rick), undefined);
+  assert.equal((await runApp("sort_emails", { email_ids: [U(71)], mark: "clear" }, as("owner", "o@p.com"))).ok, false);
+  assert.ok(!acts.some((a) => a[0] === "update"));
 });

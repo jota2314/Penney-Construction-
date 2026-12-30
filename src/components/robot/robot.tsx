@@ -1,8 +1,9 @@
 "use client";
 
-import { AlertTriangle, Bot, Check, Hand, Keyboard, Loader2, Mic, Paperclip, Plus, Send, X } from "lucide-react";
+import { AlertTriangle, Check, Hand, Keyboard, Loader2, Mic, Paperclip, Plus, Send, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { PenneyBot } from "./penney-bot";
 import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
 import type { Added, Card, Seen } from "@/lib/robot/types";
 import { cn } from "@/lib/utils";
@@ -177,8 +178,9 @@ export function Robot({ hideButton = false }: { hideButton?: boolean }) {
 
   if (mode === "off") return hideButton ? null : (
     <button {...OURS} type="button" aria-label={`Talk to the ${NAME}`} title={NAME} onClick={() => window.dispatchEvent(new CustomEvent("open-ai-chat"))}
-      className="fixed bottom-6 right-6 z-40 hidden h-14 w-14 items-center justify-center rounded-full bg-amber-600 text-white shadow-lg transition-all hover:scale-105 hover:bg-amber-700 active:scale-95 md:flex">
-      {busy ? <Loader2 className="h-6 w-6 animate-spin" /> : <Bot className="h-6 w-6" />}
+      className="fixed bottom-6 right-6 z-40 hidden h-16 w-16 items-center justify-center rounded-full bg-[#434343] text-white shadow-lg ring-2 ring-[#FF6200] transition-transform hover:scale-105 active:scale-95 md:flex">
+      <PenneyBot className="h-12 w-12" />
+      {busy && <span aria-hidden className="absolute -inset-1.5 animate-spin rounded-full border-[3px] border-transparent border-t-[#FF6200]" />}
       {talk.waiting && <span className="absolute -right-0.5 -top-0.5 h-4 w-4 rounded-full bg-destructive ring-2 ring-background"><span className="sr-only">Waiting for your yes</span></span>}
     </button>
   );
@@ -222,7 +224,7 @@ export function Robot({ hideButton = false }: { hideButton?: boolean }) {
   return (
     <div {...OURS} role="dialog" aria-label={NAME} className={cn("fixed inset-x-0 bottom-0 z-[90] flex flex-col rounded-t-2xl border bg-background text-foreground shadow-2xl md:inset-x-auto md:bottom-6 md:right-6 md:max-h-[min(46rem,85dvh)] md:w-[27rem] md:rounded-2xl", talk.went && !talk.waiting ? "max-h-[46dvh]" : "max-h-[82dvh]")}>
       <header className="flex items-center gap-2 border-b px-4 py-2.5">
-        <span className="grid h-8 w-8 place-items-center rounded-full bg-amber-600 text-white"><Bot className="h-4 w-4" /></span>
+        <PenneyBot className="h-10 w-10" />
         <h2 className="flex-1 text-base font-semibold">{NAME}</h2>
         {has && <button type="button" onClick={talk.reset} disabled={busy} className="flex h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:bg-muted disabled:opacity-40"><Plus className="h-4 w-4" />New</button>}
         <button type="button" onClick={close} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-full hover:bg-muted"><X className="h-5 w-5" /></button>
