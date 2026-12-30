@@ -12,6 +12,7 @@ import {
   healthFor,
   underbilledBy,
   closedPeriod,
+  notFinalLabel,
   total,
 } from "@/lib/finance/workspace-model";
 import { AuditWorkspace } from "./audit-workspace";
@@ -200,8 +201,10 @@ export function ProjectHealthWorkspace({
 
   const finals = jobs.flatMap((j) => (j.audit?.kind === "final" && !j.finalNeedsReview ? [j.audit] : []));
   const selected = closedPeriod(finals, year, month);
-  const revenue = total(selected, (r) => r.payload.contract ?? 0),
-    profit = total(selected, (r) => r.payload.profit ?? 0);
+  // A job closed before its month's overhead is in has no final profit yet.
+  const settled = selected.filter((r) => !r.payload.overhead_pending);
+  const revenue = total(settled, (r) => r.payload.contract ?? 0),
+    profit = total(settled, (r) => r.payload.profit ?? 0);
   const years = [...new Set(finals.map((r) => r.closed_on!.slice(0, 4)))].sort().reverse();
   const periods = [...new Set(selected.map((r) => r.closed_on!.slice(0, 7)))].sort().reverse();
 
@@ -563,7 +566,10 @@ export function ProjectHealthWorkspace({
                       <span>
                         {new Date(`${period}-01T12:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" })} · {rows.length} jobs
                       </span>
-                      <span>{money(total(rows, (r) => r.payload.profit ?? 0))} profit</span>
+                      <span>
+                        {rows.some((r) => !r.payload.overhead_pending) && `${money(total(rows, (r) => r.payload.profit ?? 0))} profit`}
+                        {rows.some((r) => r.payload.overhead_pending) && ` · ${rows.filter((r) => r.payload.overhead_pending).length} not final`}
+                      </span>
                     </div>
                     {rows.map((r) => (
                       <FinalRow key={r.id} record={r} job={jobs.find((j) => j.id === r.project_id)} />
@@ -593,7 +599,7 @@ export function ProjectHealthWorkspace({
                     <p>{r.actor_name} · {r.payload.note}</p>
                     {r.kind === "final" && (
                       <p>
-                        Closed {r.closed_on} · Revenue {money(r.payload.contract)} · Profit {money(r.payload.profit)} ·{" "}
+                        Closed {r.closed_on} · Revenue {money(r.payload.contract)} · {notFinalLabel(r.payload) ?? `Profit ${money(r.payload.profit)}`} ·{" "}
                         <a className="underline" href={`/api/finance-audit/${r.id}/report`} target="_blank" rel="noreferrer">Open saved P&amp;L</a>
                       </p>
                     )}
@@ -615,15 +621,18 @@ function FinalRow({ record: r, job }: { record: FinanceRecord; job?: ProjectHeal
     <details className="border-t px-4 py-3">
       <summary className="cursor-pointer text-sm">
         <span className="font-medium">{job?.name ?? "Project"}</span>
-        <span className="ml-3 text-muted-foreground">Closed {r.closed_on} · {money(r.payload.profit)} profit</span>
+        <span className="ml-3 text-muted-foreground">Closed {r.closed_on} · {notFinalLabel(r.payload) ?? `${money(r.payload.profit)} profit`}</span>
       </summary>
       <div className="mt-3 space-y-2 text-sm">
         <p>Approved by {r.actor_name} · {r.created_at.slice(0, 10)}</p>
         <p>{r.payload.note}</p>
         <p>
           Final revenue {money(r.payload.contract)} · Recorded costs {money(r.payload.cost)} · Additional payroll burden{" "}
-          {money(r.payload.payroll_burden)} · Allocated actual overhead {money(r.payload.allocated_overhead)} · Total final cost{" "}
-          {money(r.payload.final_cost)} · Net receipts {money(r.payload.received)} · Crew hours {r.payload.hours?.toFixed(1) ?? "—"}
+          {money(r.payload.payroll_burden)} ·{" "}
+          {r.payload.overhead_pending
+            ? `Profit before overhead ${money(r.payload.gross_profit)}`
+            : `Allocated actual overhead ${money(r.payload.allocated_overhead)} · Total final cost ${money(r.payload.final_cost)}`}{" "}
+          · Net receipts {money(r.payload.received)} · Crew hours {r.payload.hours?.toFixed(1) ?? "—"}
         </p>
         <a className="underline" href={`/api/finance-audit/${r.id}/report`} target="_blank" rel="noreferrer">
           Open frozen P&amp;L and audit evidence

@@ -14,6 +14,7 @@ import {
 import { finalAuditReadiness, finalAuditCoverageRequirements } from "@/lib/finance/final-audit";
 import { getFinanceWorkspace } from "@/lib/finance/workspace-data";
 import { getJobOverheadAllocation } from "@/lib/finance/overhead";
+import { splitOverheadBlockers } from "@/lib/finance/overhead-allocation";
 
 export const maxDuration = 60;
 const uuid = z.string().uuid();
@@ -43,6 +44,15 @@ const schema = z.discriminatedUnion("action", [
       overhead_fingerprint: z.string().min(1).max(256),
       overhead_accepted: z.literal(true),
       attested: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("add_overhead"),
+      project_id: uuid,
+      record_id: uuid,
+      overhead_fingerprint: z.string().min(1).max(256),
+      overhead_accepted: z.literal(true),
     })
     .strict(),
   z
@@ -80,7 +90,7 @@ export async function POST(request: NextRequest) {
       closesOwnJob = canCloseOwnJob({ id: user.id, role: user.profile.role, email: user.email }, own.assigned_pm);
     }
     if (
-      !(input.action === "finalize" && closesOwnJob) &&
+      !(["finalize", "add_overhead"].includes(input.action) && closesOwnJob) &&
       !["prepare", "status"].includes(input.action) &&
       !["owner", "precon_manager"].includes(user.profile?.role ?? "")
     )
@@ -123,7 +133,7 @@ export async function POST(request: NextRequest) {
         ),
         db
           .from("project_finance_records")
-          .select("id,kind,created_at")
+          .select("id,kind,created_at,overhead_pending:payload->overhead_pending")
           .eq("project_id", input.project_id)
           .neq("kind", "forecast")
           .order("created_at", { ascending: false })
@@ -137,10 +147,13 @@ export async function POST(request: NextRequest) {
           "Audit history unavailable. Apply the finance migration before finalizing.",
         );
       const readiness = finalAuditReadiness(snapshot, evidence);
+      const waiting = splitOverheadBlockers(overhead.blockers);
       return NextResponse.json(
         {
           review,
-          blockers: [...readiness.blockers, ...overhead.blockers],
+          blockers: [...readiness.blockers, ...waiting.blocking],
+          // Months whose overhead is not in yet. The job can close without them.
+          overhead_pending: waiting.pending,
           coverageRequirements: finalAuditCoverageRequirements(snapshot),
           // A PM sees this job's share, never the company's monthly books.
           overhead: viaService && user.profile?.role === "project_manager"
@@ -165,6 +178,52 @@ export async function POST(request: NextRequest) {
       });
       if (result.error) throw new Error(result.error.message);
       return NextResponse.json({ id: result.data });
+    }
+    if (input.action === "add_overhead") {
+      const head = await db
+        .from("project_finance_records")
+        .select("id,kind,payload")
+        .eq("project_id", input.project_id)
+        .neq("kind", "forecast")
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const closed = head.data?.payload as Record<string, unknown> | undefined;
+      if (head.error || !head.data || !closed || head.data.kind !== "final" || !closed.overhead_pending || head.data.id !== input.record_id)
+        throw new Error("This job is not waiting on overhead. Refresh and check.");
+      const [workspace, overhead] = await Promise.all([
+        getFinanceWorkspace(input.project_id, serviceActor),
+        getJobOverheadAllocation(input.project_id, serviceDb),
+      ]);
+      const job = workspace.jobs.find((j) => j.id === input.project_id);
+      if (!job || workspace.auditError) throw new Error("Project financial history unavailable.");
+      if (job.cost !== closed.cost || job.contract !== closed.contract || job.financialBasis !== closed.financial_basis)
+        throw new Error("This job's costs or contract changed after it closed. An owner or Jorge needs to reopen it first.");
+      if (overhead.blockers.length || overhead.allocated === null)
+        throw new Error(`The overhead is not ready yet: ${overhead.blockers.join(" ")}`);
+      if (overhead.fingerprint !== input.overhead_fingerprint)
+        throw new Error("Company overhead or receipts changed. Refresh and review the new number.");
+      const { overhead_pending: _pending, ...kept } = closed;
+      void _pending;
+      const contract = Number(closed.contract);
+      const finalCost = Number(closed.cost) + Number(closed.payroll_burden) + overhead.allocated;
+      const result = await db.rpc("complete_project_finance_overhead", {
+        p_actor: user.id,
+        p_project: input.project_id,
+        p_expected_head: input.record_id,
+        p_payload: {
+          ...kept,
+          allocated_overhead: overhead.allocated,
+          overhead_allocation: overhead,
+          final_cost: finalCost,
+          profit: contract - finalCost,
+          margin: contract ? (contract - finalCost) / contract : null,
+          overhead_added_at: new Date().toISOString(),
+        },
+      });
+      if (result.error) throw new Error(result.error.message);
+      return NextResponse.json({ id: result.data, actor, profit: contract - finalCost, overhead: overhead.allocated });
     }
     const [snapshot, evidence, run, head] = await Promise.all([
       loadSnapshot(user.id, input.project_id),
@@ -233,7 +292,8 @@ export async function POST(request: NextRequest) {
       const overhead = await getJobOverheadAllocation(input.project_id, serviceDb);
       if (overhead.fingerprint !== input.overhead_fingerprint)
         throw new Error("Company overhead or receipts changed. Refresh the audit and review the new allocation.");
-      if (overhead.blockers.length || overhead.allocated === null)
+      const waiting = splitOverheadBlockers(overhead.blockers);
+      if (waiting.blocking.length || (overhead.allocated === null && !waiting.pending.length))
         throw new Error(`Overhead allocation is not ready: ${overhead.blockers.join(" ")}`);
       if (blockers.length)
         throw new Error(
@@ -265,20 +325,21 @@ export async function POST(request: NextRequest) {
         throw new Error(
           "Choose an accessible, versioned final audit report from this project's Files.",
         );
-      const finalCost =
-        review.money.recorded_cost +
-        input.payroll_burden +
-        overhead.allocated;
-      const profit = review.money.contract! - finalCost;
+      // Closed before the month's overhead is in: no final cost or profit yet.
+      const finalCost = overhead.allocated === null
+        ? null
+        : review.money.recorded_cost + input.payroll_burden + overhead.allocated;
+      const profit = finalCost === null ? null : review.money.contract! - finalCost;
       payload = {
         ...payload,
         final_cost: finalCost,
         payroll_burden: input.payroll_burden,
         allocated_overhead: overhead.allocated,
+        ...(overhead.allocated === null ? { overhead_pending: waiting.pending } : {}),
         overhead_allocation: overhead,
         gross_profit: review.money.contract! - review.money.recorded_cost - input.payroll_burden,
         profit,
-        margin: review.money.contract ? profit / review.money.contract : null,
+        margin: review.money.contract && profit !== null ? profit / review.money.contract : null,
         report_file_id: file.id,
         report_name: file.filename,
         report_version: version,

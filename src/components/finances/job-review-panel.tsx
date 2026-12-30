@@ -7,7 +7,7 @@ import { BottomSheet, BottomSheetBody, BottomSheetContent, BottomSheetDescriptio
 import { buildClaudeReviewUrl, buildCodexReviewUrl, buildFinalAuditPath, buildReviewPrompt, DEFAULT_CODEX_WORKSPACE, type ReviewFocus } from "@/lib/codex/review";
 import type { Finding, JobReview } from "@/lib/job-review/engine";
 import type { inspectFinding, previewCorrection } from "@/lib/job-review/service";
-import type { ProjectHealth } from "@/lib/finance/workspace-model";
+import { notFinalLabel, type ProjectHealth } from "@/lib/finance/workspace-model";
 
 type Detail = Awaited<ReturnType<typeof inspectFinding>>;
 type Preview = Awaited<ReturnType<typeof previewCorrection>>;
@@ -137,6 +137,7 @@ export function JobReviewPanel({ projectId, initialReview, onOpenAudit }: { proj
               <dl className="grid grid-cols-2 gap-3 text-sm">
                 {[["Saved total final cost", dollars(finalAudit.payload.final_cost)], ["Allocated overhead", dollars(finalAudit.payload.allocated_overhead)], ["Additional payroll burden", dollars(finalAudit.payload.payroll_burden)], ["Saved final profit", dollars(finalAudit.payload.profit)], ["Saved profit margin", finalAudit.payload.margin == null ? "Not verified" : `${(finalAudit.payload.margin * 100).toFixed(1)}%`]].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-semibold tabular-nums">{value}</dd></div>)}
               </dl>
+              {finalAudit.payload.overhead_pending && <p className="text-sm font-medium text-amber-700 dark:text-amber-400">{notFinalLabel(finalAudit.payload)}. Profit before overhead: {dollars(finalAudit.payload.gross_profit)}.</p>}
               <a href={`/api/finance-audit/${finalAudit.id}/report`} target="_blank" rel="noopener noreferrer" className="inline-block text-sm underline">Open saved final P&amp;L and evidence</a>
             </> : audit?.kind === "reopen" ? <p className="text-sm text-muted-foreground">The prior final report is preserved. Verify the new evidence and approve a new final audit to close this job financially.</p> : <p className="text-sm text-muted-foreground">Final profit is not verified. Complete the source checks, overhead allocation and final report, then approve the final audit. Saving a review does not close the job.</p>}
             {onOpenAudit ? <Button type="button" variant="outline" disabled={busy} onClick={() => { setOpen(false); onOpenAudit(); }}>{auditAction}</Button> : <Button asChild variant="outline"><Link href={buildFinalAuditPath(projectId)}>{auditAction}</Link></Button>}

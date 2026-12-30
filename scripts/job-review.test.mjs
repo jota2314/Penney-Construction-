@@ -78,3 +78,22 @@ test('Conway reconciles exactly with the saved evidence-backed trial', {skip: !f
  const r=calculateReview(s);assert.equal(r.money.recorded_cost,1090642);assert.equal(r.money.modeled_wages,24137);assert.equal(r.money.net_minutes,341);assert.equal(r.money.cost_budget,1640777);assert.equal(r.money.contract_remaining,1492710);assert.equal(r.collections.filter(i=>i.overdue).length,0);assert.equal(r.money.final_profit,null);assert.equal(r.money.known_unbilled_commitments,0);
  console.log(JSON.stringify({conway:r.money,warnings:r.findings.map(f=>({kind:f.kind,scope:f.title,amount:f.amount}))}));
 });
+test("hours on a sub's bill clear the missing wage, until the bill or the wage changes",()=>{
+ const s=base();s.records.projects[0].labor_cost_source='clock';
+ s.records.invoices=[bill('sub',500,{subcontractor_id:'x'})];
+ s.records.all_day_shifts=[{id:'sh',project_id:'job',author_id:'p',kind:'shift',estimate_line_item_id:'l',started_at:'2026-10-07T12:00:00Z',ended_at:'2026-10-07T20:00:00Z'}];
+ const wage=r=>r.coverage.gaps.filter(g=>/Missing historical wage/.test(g)).length;
+ assert.equal(wage(calculateReview(s)),1);
+ const reg=sourceRegister(s);
+ const note={id:'n',title:'On the sub bill',action:'Payroll checked',classification:'sub_labor',line_id:null,refs:{'invoices:sub':reg['invoices:sub'],'all_day_shifts:sh':reg['all_day_shifts:sh']},reviewed_at:s.as_of,resolved:true};
+ const covered=calculateReview(s,[note]);
+ assert.equal(wage(covered),0);assert.equal(covered.money.recorded_cost,50000);assert.equal(covered.findings.length,calculateReview(s).findings.length);
+ s.records.invoices[0].amount=400;assert.equal(wage(calculateReview(s,[note])),1);
+});
+test('an overpaid invoice is not a mismatch; a short one still is',()=>{
+ const s=base();s.records.client_invoices=[{id:'i',invoice_number:3,status:'paid',amount:100,paid_amount:100,sent_to_client_at:'2026-10-05'}];
+ s.records.payments_received=[{id:'r',amount:120,client_invoice_id:'i'}];
+ const gaps=()=>calculateReview(s).coverage.gaps.filter(g=>/Invoice #3/.test(g)).length;
+ assert.equal(gaps(),0);assert.equal(calculateReview(s).money.received,12000);
+ s.records.payments_received[0].amount=80;assert.equal(gaps(),1);
+});

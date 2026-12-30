@@ -92,6 +92,7 @@ function harness() {
       finalAuditCoverageRequirements: () => state.coverageRequirements,
     },
     "@/lib/finance/workspace-data": { getFinanceWorkspace: async () => { state.calls.workspace++; return structuredClone(state.workspace); } },
+    "@/lib/finance/overhead-allocation": loadTs("../src/lib/finance/overhead-allocation.ts"),
     "@/lib/finance/overhead": { getJobOverheadAllocation: async project => { assert.equal(project, PROJECT); state.calls.overhead++; return structuredClone(state.overhead); } },
   };
   const exports = {};
@@ -298,4 +299,47 @@ test("Milton still cannot close from the browser, and through the MCP he never s
   const seen = await mcp({ action: "prepare", project_id: PROJECT });
   assert.equal(seen.status, 200);
   assert.deepEqual(seen.body.overhead, { allocated: 50000, fingerprint: "overhead-v1", blockers: [] });
+});
+
+const DEC = ["2026-10: no office/field payroll split is recorded.", "2026-10: the current or future month is not complete."];
+
+test("a finished job closes before its month's overhead is in, with no profit claimed", async () => {
+  const { state, mcp } = harness();
+  state.user = null; state.serviceUser = milton(); state.assignedPm = ACTOR;
+  state.overhead.allocated = null; state.overhead.blockers = [...DEC];
+  const ready = await mcp({ action: "prepare", project_id: PROJECT });
+  assert.deepEqual(ready.body.blockers, []);
+  assert.deepEqual(ready.body.overhead_pending, ["2026-10"]);
+  assert.equal((await mcp(finalize({ payroll_burden: 0 }))).status, 200);
+  const p = state.calls.rpc[0].args.p_payload;
+  assert.deepEqual(JSON.parse(JSON.stringify([p.overhead_pending, p.allocated_overhead, p.final_cost, p.profit, p.margin, p.gross_profit])), [["2026-10"], null, null, null, null, 400000]);
+});
+
+test("any other overhead problem still blocks the close", async () => {
+  const { state, post } = harness();
+  state.overhead.allocated = null; state.overhead.blockers = [...DEC, "2026-09: company net receipts must be positive before allocating overhead."];
+  assert.equal((await post({ action: "prepare", project_id: PROJECT })).body.blockers.length, 1);
+  assert.equal((await post(finalize())).status, 409);
+  assert.deepEqual(state.calls.rpc, []);
+});
+
+test("overhead is added later only when it is in, the job is unchanged, and by someone who may close it", async () => {
+  const closed = { contract: 1000000, cost: 600000, payroll_burden: 0, financial_basis: "basis-v1", overhead_pending: ["2026-10"], allocated_overhead: null, final_cost: null, profit: null, margin: null, note: "kept" };
+  const add = { action: "add_overhead", project_id: PROJECT, record_id: FINAL, overhead_fingerprint: "overhead-v1", overhead_accepted: true };
+  const start = () => { const h = harness(); h.state.user = null; h.state.serviceUser = milton(); h.state.assignedPm = ACTOR; h.state.head = { id: FINAL, kind: "final", payload: structuredClone(closed) }; return h; };
+  for (const change of [s => { s.overhead.allocated = null; s.overhead.blockers = [...DEC]; }, s => { s.workspace.jobs[0].cost = 600001; }, s => { s.overhead.fingerprint = "other"; }, s => { delete s.head.payload.overhead_pending; }]) {
+    const { state, mcp } = start(); change(state);
+    assert.equal((await mcp(add)).status, 409);
+    assert.deepEqual(state.calls.rpc, []);
+  }
+  const other = start(); other.state.assignedPm = "someone-else";
+  assert.equal((await other.mcp(add)).status, 403);
+  const { state, mcp } = start();
+  assert.equal((await mcp(add)).status, 200);
+  const { name, args } = state.calls.rpc[0];
+  assert.equal(name, "complete_project_finance_overhead");
+  assert.equal(args.p_payload.profit, 350000);
+  assert.equal(args.p_payload.final_cost, 650000);
+  assert.equal(args.p_payload.note, "kept");
+  assert.equal("overhead_pending" in args.p_payload, false);
 });

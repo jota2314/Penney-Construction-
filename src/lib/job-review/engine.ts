@@ -7,7 +7,7 @@ import { lineCost, type LineFinancialsRow } from "../estimates/line-item-financi
 // intentionally small and never includes signatures, access tokens or pay rates.
 export type Row = Record<string, unknown> & { id: string };
 export type Snapshot = { as_of: string; records: Record<string, Row[]> };
-export type Evidence = { id: string; title: string; action: string; classification: "allocation_question" | "verified_cost" | "question"; line_id: string | null; refs: Record<string, string>; reviewed_at: string; resolved: boolean; priority?: number; supersedes_id?: string | null };
+export type Evidence = { id: string; title: string; action: string; classification: "allocation_question" | "verified_cost" | "question" | "sub_labor"; line_id: string | null; refs: Record<string, string>; reviewed_at: string; resolved: boolean; priority?: number; supersedes_id?: string | null };
 export type Scope = { id: string; name: string; budget: number | null; vendor_cost: number; wages: number; cost: number; minutes: number; unbilled_commitment: number; bill_ids: string[]; shift_ids: string[] };
 export type Finding = { id: string; kind: string; title: string; detail: string; action: string; line_id: string | null; amount: number | null; refs: string[]; evidence_state: string };
 export const ENGINE_VERSION = "1.0.0";
@@ -67,12 +67,17 @@ export function calculateReview(snapshot: Snapshot, evidence: Evidence[] = []) {
   const clock = rows("all_day_shifts").map(l => ({ ...l, project_id: l.project_id ?? phaseById.get(str(l.schedule_phase_id))?.project_id ?? null })) as unknown as (ClockRow & Row)[];
   const labor = calculateLabor(clock, rows("employees") as unknown as LaborEmployee[], rows("rates") as unknown as RateChange[], rows("breaks") as unknown as BreakAdjustment[], new Set(project.labor_cost_source === "ledger" ? [project.id] : []), Date.parse(snapshot.as_of), new Map(project.labor_ledger_through ? [[project.id, str(project.labor_ledger_through)]] : []))
     .filter(l => l.project_id === project.id && l.rawMinutes > 0);
+  // Hours a sub already billed us for: the wage is deliberately blank, because
+  // the cost is the sub's bill. Counts only while the shift and bill are unchanged.
+  const subBilled = new Set(notes.filter(n => n.classification === "sub_labor" && n.resolved && n.current && Object.keys(n.refs).some(k => k.startsWith("invoices:"))).flatMap(n => Object.keys(n.refs)));
   for (const l of labor) {
     const scope = byLine.get(str(l.estimate_line_item_id ?? phaseById.get(str(l.schedule_phase_id))?.estimate_line_item_id)) ?? unallocated;
     scope.wages += l.projectCostCents;
     scope.minutes += l.paidMinutes;
     scope.shift_ids.push(l.id);
-    if (l.rate === null) gaps.push(`Missing historical wage for shift ${l.id}; recorded cost is a lower bound.`);
+    if (subBilled.has(`all_day_shifts:${l.id}`)) {
+      if (l.rate !== null) gaps.push(`Shift ${l.id} is on a sub's bill but also has a wage; do not count it twice.`);
+    } else if (l.rate === null) gaps.push(`Missing historical wage for shift ${l.id}; recorded cost is a lower bound.`);
     if (l.open) gaps.push(`Shift ${l.id} is still open; wages are provisional.`);
   }
   for (const q of rows("quotes").filter(q => q.status === "accepted")) {
@@ -101,7 +106,7 @@ export function calculateReview(snapshot: Snapshot, evidence: Evidence[] = []) {
     const disputed = related.some(n => n.classification === "allocation_question") || findings.some(f => f.line_id === s.id && f.kind === "allocation_question");
     let verified = false;
     if (!disputed && s.id !== "unallocated") {
-      try { const required = costEvidenceDependencies(snapshot, s); verified = related.some(n => n.classification === "verified_cost" && n.current && required.every(k => k in n.refs)); }
+      try { const required = costEvidenceDependencies(snapshot, s); verified = notes.some(n => n.line_id === s.id && n.classification === "verified_cost" && n.current && required.every(k => k in n.refs)); }
       catch { /* An inaccessible/unversioned original cannot establish verified cost. */ }
     }
     const refs = [...s.bill_ids.map(id => `invoices:${id}`), ...s.shift_ids.map(id => `all_day_shifts:${id}`), ...(s.id === "unallocated" ? [] : [`lines:${s.id}`])];
@@ -122,7 +127,10 @@ export function calculateReview(snapshot: Snapshot, evidence: Evidence[] = []) {
   const collections = sentInvoices.map(i => {
     const linked = sum(receipts.filter(r => r.client_invoice_id === i.id), r => money(r.amount) ?? 0);
     const recordedPaid = money(i.paid_amount) ?? 0;
-    if (linked && linked !== recordedPaid) gaps.push(`Invoice #${i.invoice_number}: linked receipts and paid amount differ; reconcile before collecting.`);
+    // An overpayment is still in total received; both records agree this invoice
+    // is paid in full, so there is nothing to reconcile before closing.
+    const billed = money(i.amount) ?? 0;
+    if (linked && linked !== recordedPaid && !(billed > 0 && linked >= billed && recordedPaid >= billed)) gaps.push(`Invoice #${i.invoice_number}: linked receipts and paid amount differ; reconcile before collecting.`);
     const remaining = Math.max(0, (money(i.amount) ?? 0) - Math.max(linked, recordedPaid));
     return { id: i.id, number: i.invoice_number, title: str(i.title), remaining, due_date: str(i.due_date) || null, overdue: remaining > 0 && !!i.due_date && str(i.due_date) < today };
   });

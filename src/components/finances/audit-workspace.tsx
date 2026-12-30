@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { JobReviewPanel } from "./job-review-panel";
 import type { JobReview } from "@/lib/job-review/engine";
-import type { ProjectHealth } from "@/lib/finance/workspace-model";
+import { notFinalLabel, type ProjectHealth } from "@/lib/finance/workspace-model";
 import type { OverheadAllocation } from "@/lib/finance/overhead-allocation";
 
 type Preview = {
@@ -20,6 +20,7 @@ type Preview = {
   files: { id: string; filename: string }[];
   head: { id: string; kind: string } | null;
   overhead: OverheadAllocation;
+  overhead_pending: string[];
 };
 const money = (n: number | null) =>
   n === null
@@ -82,6 +83,8 @@ export function AuditWorkspace({
             ? "Job financially closed. Its final costs, overhead and net profit are saved in closing-period history."
             : action === "reopen"
               ? "Audit reopened. The earlier final P&L remains in its revision history."
+              : action === "add_overhead"
+                ? "Overhead added. This job's profit is now final."
               : "Remaining-cost forecast saved.",
         );
         if (action === "finalize") setSavedId(result.id);
@@ -154,6 +157,21 @@ export function AuditWorkspace({
                     ].map(([label, amount]) => <div key={String(label)}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-semibold">{money(typeof amount === "number" ? amount : null)}</dd></div>)}
                   </dl>
                   <a className="block underline" target="_blank" rel="noreferrer" href={`/api/finance-audit/${job.audit!.id}/report`}>Open saved P&amp;L and audit evidence</a>
+                  {job.audit!.payload.overhead_pending && (
+                    <div className="space-y-2 rounded-lg bg-amber-500/10 p-3">
+                      <p className="font-medium">{notFinalLabel(job.audit!.payload)}</p>
+                      {canFinalize && (!preview ? (
+                        <Button variant="outline" disabled={busy} onClick={() => request("prepare")}>{busy ? "Checking…" : "Check if the overhead is in"}</Button>
+                      ) : preview.overhead.allocated === null ? (
+                        <p>The overhead is not in yet.</p>
+                      ) : (
+                        <>
+                          <p>This job’s share of overhead: <strong>{money(preview.overhead.allocated)}</strong></p>
+                          <Button disabled={busy} onClick={() => request("add_overhead", { record_id: job.audit!.id, overhead_fingerprint: preview.overhead.fingerprint, overhead_accepted: true })}>Add it and finish the profit</Button>
+                        </>
+                      ))}
+                    </div>
+                  )}
                   {canFinalize && (
                     <>
                       <label className="block">
@@ -329,7 +347,7 @@ export function AuditWorkspace({
                                   <tbody>{preview.overhead.months.map((m) => <tr key={m.month} className="border-t"><td className="p-2 text-left">{m.month}</td><td className="p-2">{money(m.overhead)}</td><td className="p-2">{money(m.companyReceipts)}</td><td className="p-2">{money(m.jobReceipts)}</td><td className="p-2">{money(m.allocated)}</td></tr>)}</tbody>
                                 </table>
                               </div>
-                              <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={overheadAccepted} onChange={(e) => setOverheadAccepted(e.target.checked)} disabled={preview.overhead.allocated === null} /><span>I reviewed the recorded overhead sources and accept this monthly allocation for the job.</span></label>
+                              <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={overheadAccepted} onChange={(e) => setOverheadAccepted(e.target.checked)} disabled={preview.overhead.allocated === null && !preview.overhead_pending.length} /><span>{preview.overhead.allocated === null && preview.overhead_pending.length ? `${notFinalLabel(preview)}. Close now and add it when it is in.` : "I reviewed the recorded overhead sources and accept this monthly allocation for the job."}</span></label>
                             </div>
                             <div>
                               <label>

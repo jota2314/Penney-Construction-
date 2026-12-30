@@ -12,8 +12,10 @@ import { fingerprint, sourceRegister } from "@/lib/job-review/engine";
 import { loadSnapshot } from "@/lib/job-review/service";
 import { buildOpenBills, type BillRecord } from "./open-bills";
 import { getJobOverheadAllocation } from "./overhead";
+import { splitOverheadBlockers } from "./overhead-allocation";
 import { findAttention } from "./attention";
 import {
+  notFinalLabel,
   cents,
   total,
   latestRecords,
@@ -359,7 +361,12 @@ export const getFinanceWorkspace = cache(async (finalProjectId?: string, service
         job.finalNeedsReview = true;
         job.warnings.push("Audit source documents or verification evidence changed since closeout");
       }
-      if (current.fingerprint !== saved.fingerprint || current.blockers.length) {
+      const pending = job.audit!.payload.overhead_pending;
+      const waiting = splitOverheadBlockers(current.blockers);
+      if (pending && !waiting.blocking.length) {
+        // Closed on purpose before the month's overhead was in.
+        job.warnings.push(waiting.pending.length ? notFinalLabel({ overhead_pending: pending })! : "Overhead is in. Add it to finish this job's profit");
+      } else if (current.fingerprint !== saved.fingerprint || current.blockers.length) {
         job.finalNeedsReview = true;
         job.warnings.push("Company overhead or receipts changed since closeout");
       }

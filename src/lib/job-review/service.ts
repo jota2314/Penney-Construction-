@@ -114,8 +114,14 @@ export async function saveEvidence(actor: string, project: string, run: string, 
   if (input.classification === "verified_cost") {
     const scope = calculateReview(snapshot).scopes.find(s => s.id === input.line_id);
     if (!scope) throw new Error("Verified cost needs a line on the current estimate.");
+    // The reviewer names the bills and originals they opened. The crew-hour
+    // records behind the wages are attached here; a busy line has over 100.
     const required = costEvidenceDependencies(snapshot, scope);
-    if (required.some(k => !input.refs.includes(k))) throw new Error("Include the cost line, project, every contributing bill/shift, versioned originals and wage/break dependencies before marking cost verified.");
+    const labor = /^(all_day_shifts|employees|rates|breaks|schedule_phases):/;
+    const added = required.filter(k => labor.test(k) && !input.refs.includes(k));
+    if (added.some(k => current[k] !== data.source_register[k])) throw new Error("Crew hours or wages changed since this review. Refresh it before saving.");
+    input = { ...input, refs: [...input.refs, ...added] };
+    if (required.some(k => !input.refs.includes(k))) throw new Error("Include the cost line, project, and every contributing bill with its original before marking cost verified. Crew hours are added for you.");
   }
   if (input.supersedes_id) {
     const prior = await db().from("job_review_evidence").select("id").eq("id", input.supersedes_id).eq("project_id", project).single();
@@ -125,4 +131,67 @@ export async function saveEvidence(actor: string, project: string, run: string, 
   const { data: saved, error: saveError } = await db().from("job_review_evidence").insert({ ...input, refs, project_id: project, actor_id: actor }).select("id,reviewed_at").single();
   if (saveError) throw new Error(saveError.message);
   return saved;
+}
+
+/** These change what a closeout counts, so a PM may only use them on their own job. */
+async function requireOwnJob(actor: string, project: string) {
+  const [who, job] = await Promise.all([
+    db().from("profiles").select("role").eq("id", actor).single(),
+    db().from("projects").select("assigned_pm").eq("id", project).single(),
+  ]);
+  if (who.error || job.error) throw new Error("Project not found.");
+  if (!["owner", "precon_manager", "office_admin"].includes(String(who.data.role)) && job.data.assigned_pm !== actor) throw new Error("That job is not assigned to you.");
+}
+async function unchangedSince(actor: string, project: string, run: string, keys: string[]) {
+  const snapshot = await loadSnapshot(actor, project);
+  const { data, error } = await db().from("job_review_runs").select("source_register").eq("id", run).eq("project_id", project).single();
+  if (error || !data) throw new Error("Review not found.");
+  const current = sourceRegister(snapshot);
+  if (keys.some(k => !current[k])) throw new Error("One of those records is not on this job.");
+  if (keys.some(k => current[k] !== data.source_register[k])) throw new Error("Records changed since this review. Refresh it before saving.");
+  return { snapshot, current };
+}
+
+/** Close an open note once a person has settled it. The old note is kept. */
+export async function settleNote(actor: string, project: string, run: string, noteId: string, how: string) {
+  await requireOwnJob(actor, project);
+  const evidence = await loadEvidence(project);
+  const note = evidence.find(e => e.id === noteId);
+  if (!note || !["question", "allocation_question"].includes(note.classification)) throw new Error("That is not an open note on this job.");
+  if (evidence.some(e => e.supersedes_id === noteId)) throw new Error("That note was already updated. Refresh the review.");
+  const snapshot = await loadSnapshot(actor, project);
+  const register = sourceRegister(snapshot);
+  const kept = Object.keys(note.refs).filter(k => k in register);
+  const keys = kept.length ? kept : [`projects:${project}`];
+  const { current } = await unchangedSince(actor, project, run, keys);
+  const { data, error } = await db().from("job_review_evidence").insert({
+    title: note.title, action: how, classification: note.classification, line_id: note.line_id, priority: note.priority ?? 2,
+    refs: Object.fromEntries(keys.map(k => [k, current[k]])), resolved: true, supersedes_id: note.id, project_id: project, actor_id: actor,
+  }).select("id,reviewed_at").single();
+  if (error) throw new Error(error.message);
+  return { ...data, settled: note.title };
+}
+
+/** Crew who clocked in but whose time a sub billed us for. */
+export async function markSubLabor(actor: string, project: string, run: string, input: { shift_ids: string[]; bill_ids: string[]; payroll_check: string }) {
+  await requireOwnJob(actor, project);
+  const keys = [...new Set([...input.shift_ids.map(id => `all_day_shifts:${id}`), ...input.bill_ids.map(id => `invoices:${id}`)])];
+  const { snapshot, current } = await unchangedSince(actor, project, run, keys);
+  const bills = snapshot.records.invoices.filter(b => input.bill_ids.includes(b.id));
+  if (bills.some(b => b.duplicate_of_id || !b.subcontractor_id) || new Set(bills.map(b => b.subcontractor_id)).size !== 1) throw new Error("Use one sub's own bills, not duplicates.");
+  const gaps = calculateReview(snapshot, await loadEvidence(project)).coverage.gaps;
+  if (input.shift_ids.some(id => !gaps.some(g => g.startsWith(`Missing historical wage for shift ${id};`)))) throw new Error("Only finished shifts with no wage in the app can be marked. A shift with a wage would be counted twice.");
+  if (input.shift_ids.some(id => gaps.includes(`Shift ${id} is still open; wages are provisional.`))) throw new Error("One of those shifts is still open.");
+  const { data, error } = await db().from("job_review_evidence").insert({
+    title: `${input.shift_ids.length} shift(s) are on ${String(bills[0].vendor_name)}'s bills, not our payroll`, action: input.payroll_check,
+    classification: "sub_labor", line_id: null, priority: 3, refs: Object.fromEntries(keys.map(k => [k, current[k]])), resolved: true, project_id: project, actor_id: actor,
+  }).select("id,reviewed_at").single();
+  if (error) throw new Error(error.message);
+  return { ...data, shifts: input.shift_ids.length };
+}
+
+export async function matchQuoteBills(actor: string, project: string, input: { quote_id: string; bill_ids: string[]; reason: string }) {
+  const { data, error } = await db().rpc("job_review_match_quote", { p_actor: actor, p_project: project, p_quote: input.quote_id, p_bills: input.bill_ids, p_reason: input.reason });
+  if (error) throw new Error(error.message);
+  return { id: data, matched: input.bill_ids.length, note: "Bill amounts and payments did not change. Refresh the review." };
 }

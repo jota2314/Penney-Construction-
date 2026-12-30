@@ -20,6 +20,17 @@ export type OverheadAllocation = {
   source_register: Record<string, string>;
 };
 
+/** Overhead that is simply not in yet (the month is still running, or its
+ * payroll split is not entered) can be added after a job closes. Anything else
+ * in the way is a real problem and still blocks the close. */
+export function splitOverheadBlockers(blockers: string[]): { pending: string[]; blocking: string[] } {
+  const waiting = /^(\d{4}-\d{2}): (?:no office\/field payroll split is recorded|the current or future month is not complete)\.$/;
+  return {
+    pending: [...new Set(blockers.flatMap(b => waiting.exec(b)?.[1] ?? []))].sort(),
+    blocking: blockers.filter(b => !waiting.test(b)),
+  };
+}
+
 type Amount = number | string | null;
 export type OverheadReceiptSource = {
   id: string; project_id: string | null; received_date: string | null; amount: Amount;

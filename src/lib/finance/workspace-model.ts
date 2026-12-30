@@ -12,7 +12,7 @@ export type FinanceRecord = {
     cost: number;
     remaining?: number;
     budget?: number | null;
-    profit?: number;
+    profit?: number | null;
     margin?: number | null;
     note: string;
     review_id?: string;
@@ -21,9 +21,11 @@ export type FinanceRecord = {
     hours?: number;
     scopes?: unknown[];
     financial_basis?: string;
-    final_cost?: number;
+    final_cost?: number | null;
     payroll_burden?: number;
-    allocated_overhead?: number;
+    /** Null while overhead_pending lists the months still to come. */
+    allocated_overhead?: number | null;
+    overhead_pending?: string[];
     overhead_allocation?: OverheadAllocation;
     received?: number;
     gross_profit?: number;
@@ -89,6 +91,14 @@ export function isActionableCollection(
   row: Pick<CollectionRow, "issue" | "loggedPayment">,
 ): boolean {
   return !row.issue && !row.loggedPayment;
+}
+const monthNames = (months: string[]) =>
+  months
+    .map((m) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" }))
+    .join(" and ");
+/** "Not final: waiting on December overhead", or null when profit is final. */
+export function notFinalLabel(p: Pick<FinanceRecord["payload"], "overhead_pending">): string | null {
+  return p.overhead_pending ? `Not final: waiting on ${monthNames(p.overhead_pending)} overhead` : null;
 }
 export const cents = (value: unknown): number | null =>
   value == null || value === "" || !Number.isFinite(Number(value))
