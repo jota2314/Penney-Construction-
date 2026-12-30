@@ -67,6 +67,10 @@ test('verified cost requires versioned originals, and replacing one removes veri
  assert.equal(calculateReview(s,[n]).findings.find(f=>f.id==='over:l').evidence_state,'verified');
  s.records.storage_objects[0].etag='v2';assert.equal(calculateReview(s,[n]).findings.find(f=>f.id==='over:l').evidence_state,'recorded');
 });
+test('calculating a review never reorders or edits the snapshot (correction previews compare it afterwards)',()=>{
+ const s=base();s.records.estimates=[{id:'e',version:1},{id:'z',version:2}];const before=fingerprint(s.records);
+ calculateReview(s);assert.deepEqual(s.records.estimates.map(e=>e.id),['e','z']);assert.equal(fingerprint(s.records),before);
+});
 const fixtureRoot=url('../../financial-reviews/b12ec6da-a6ca-4d9e-92ae-80c334c49517/2026-10-08-r03-timed/');
 test('Conway reconciles exactly with the saved evidence-backed trial', {skip: !fs.existsSync(new URL('current-records.json',fixtureRoot))},()=>{
  const entries=['current-records.json','supplemental-records.json'].flatMap(f=>JSON.parse(fs.readFileSync(new URL(f,fixtureRoot),'utf8')));

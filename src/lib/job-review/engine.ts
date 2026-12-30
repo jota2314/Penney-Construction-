@@ -45,7 +45,7 @@ export function calculateReview(snapshot: Snapshot, evidence: Evidence[] = []) {
   const register = sourceRegister(snapshot);
   const replaced = new Set(evidence.map(e => e.supersedes_id).filter(Boolean));
   const notes = evidence.filter(e => !replaced.has(e.id)).sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2) || a.reviewed_at.localeCompare(b.reviewed_at) || a.title.localeCompare(b.title)).map(e => ({ ...e, current: Object.keys(e.refs).length > 0 && Object.entries(e.refs).every(([k, hash]) => register[k] === hash) }));
-  const estimate = pickCurrentEstimate(rows("estimates").sort((a, b) => Number(b.version) - Number(a.version)), str(project.contract_estimate_id));
+  const estimate = pickCurrentEstimate([...rows("estimates")].sort((a, b) => Number(b.version) - Number(a.version)), str(project.contract_estimate_id));
   const lines = rows("lines").filter(l => l.estimate_id === estimate?.id && !l.is_section_header);
   const scopes: Scope[] = lines.map(l => ({ id: l.id, name: str(l.description), budget: l.cost == null && l.total_cost == null ? null : money(lineCost(l as LineFinancialsRow)), vendor_cost: 0, wages: 0, cost: 0, minutes: 0, unbilled_commitment: 0, bill_ids: [], shift_ids: [] }));
   const unallocated: Scope = { id: "unallocated", name: "Unallocated / older estimate", budget: null, vendor_cost: 0, wages: 0, cost: 0, minutes: 0, unbilled_commitment: 0, bill_ids: [], shift_ids: [] };
