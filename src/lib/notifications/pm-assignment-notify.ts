@@ -277,7 +277,7 @@ export async function notifyProjectManagerAssigned(opts: {
             phase.start_date === phase.end_date
               ? formatDate(phase.start_date)
               : `${formatDate(phase.start_date)} to ${formatDate(phase.end_date)}`;
-          lines.push(`- ${when}: ${phase.name}`);
+          lines.push(`- ${when}: ${maskAmounts(phase.name)}`);
         }
       }
     } else if (project.estimated_start_date) {

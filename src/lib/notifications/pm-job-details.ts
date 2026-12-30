@@ -47,12 +47,13 @@ export async function loadPmJobDetails(
   projectId: string,
   contractEstimateId: string | null,
 ): Promise<PmJobDetails> {
-  const [estimateRes, permitRes, coRes, selectionRes, phaseRes] = await Promise.all([
+  const [estimateRes, permitRes, coRes, selectionRes, phaseRes, rosterRes] = await Promise.all([
     admin.from("estimates").select("id, status, is_option").eq("project_id", projectId).order("version", { ascending: false }),
     admin.from("project_permits").select("permit_type, municipality, record_number, status, needs_action, action_note").eq("project_id", projectId).order("created_at", { ascending: true }),
     admin.from("change_orders").select("change_order_number, title, status").eq("project_id", projectId).in("status", ["approved", "submitted"]).order("created_at", { ascending: true }),
     admin.from("selection_items").select("section, name, brand_model, stage, vendor").eq("project_id", projectId).neq("stage", "removed").order("sort_order", { ascending: true }),
     admin.from("schedule_phases").select("assigned_sub_ids").eq("project_id", projectId),
+    admin.from("project_subcontractors").select("subcontractor_id").eq("project_id", projectId).eq("status", "active"),
   ]);
 
   // An option nobody signed is not the job, so it only counts when stamped.
@@ -86,6 +87,7 @@ export async function loadPmJobDetails(
 
   const subIds = [
     ...new Set([
+      ...rowsOf<{ subcontractor_id: string }>("job subs", rosterRes).map((s) => s.subcontractor_id),
       ...rowsOf<{ assigned_sub_ids: string[] | null }>("schedule subs", phaseRes).flatMap((p) => p.assigned_sub_ids ?? []),
       ...lines.map((l) => l.awarded_subcontractor_id).filter((id): id is string => !!id),
     ]),
