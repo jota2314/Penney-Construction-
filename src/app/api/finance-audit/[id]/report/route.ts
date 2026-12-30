@@ -95,6 +95,7 @@ export async function GET(
     .join("")}</div><h2>Final cost reconciliation</h2><table>${[
     ["Recorded vendor costs and wages", p.cost],
     ["Additional payroll burden", p.payroll_burden],
+    ...(p.bills_to_come ? [["Bills still to come, at the quoted price", p.bills_to_come]] : []),
     ["Allocated actual company overhead", p.allocated_overhead],
     ["Total final cost", p.final_cost],
   ]

@@ -99,7 +99,7 @@ export function AuditWorkspace({
   const costChecksPassed = preview !== null && preview.blockers.length === 0;
   const finalCost =
     preview && costChecksPassed && value(burden) !== null && preview.overhead.allocated !== null
-      ? preview.review.money.recorded_cost + value(burden)! + preview.overhead.allocated
+      ? preview.review.money.recorded_cost + preview.review.money.known_unbilled_commitments + value(burden)! + preview.overhead.allocated
       : null;
   return (
     <Dialog
@@ -150,6 +150,7 @@ export function AuditWorkspace({
                       ["Net receipts", job.audit!.payload.received],
                       ["Recorded job costs", job.audit!.payload.cost],
                       ["Additional payroll burden", job.audit!.payload.payroll_burden],
+                      ...(job.audit!.payload.bills_to_come ? [["Bills still to come", job.audit!.payload.bills_to_come]] : []),
                       ["Gross profit before overhead", job.audit!.payload.gross_profit],
                       ["Allocated actual overhead", job.audit!.payload.allocated_overhead],
                       ["Total final cost", job.audit!.payload.final_cost],
@@ -377,7 +378,8 @@ export function AuditWorkspace({
                             <div className="rounded-lg bg-muted/40 p-3">
                               Net recorded receipts: <strong>{money(preview.review.money.received)}</strong><br />
                               Contract + approved changes: <strong>{money(preview.review.money.contract)}</strong><br />
-                              Gross profit preview before overhead: <strong>{money(costChecksPassed && preview.review.money.contract !== null && value(burden) !== null ? preview.review.money.contract - preview.review.money.recorded_cost - value(burden)! : null)}</strong><br />
+                              Gross profit preview before overhead: <strong>{money(costChecksPassed && preview.review.money.contract !== null && value(burden) !== null ? preview.review.money.contract - preview.review.money.recorded_cost - preview.review.money.known_unbilled_commitments - value(burden)! : null)}</strong><br />
+                              {preview.review.money.known_unbilled_commitments > 0 && <>Bills still to come, at the quoted price: <strong>{money(preview.review.money.known_unbilled_commitments)}</strong><br /></>}
                               Proposed total cost:{" "}
                               <strong>{money(finalCost)}</strong>
                               <br />

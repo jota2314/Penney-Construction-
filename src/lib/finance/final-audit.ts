@@ -160,8 +160,24 @@ export function finalAuditReadiness(snapshot: Snapshot, evidence: Evidence[]) {
   );
   if (review.money.contract === null)
     blockers.push("Verify the signed contract and approved changes.");
-  if (review.money.known_unbilled_commitments > 0)
-    blockers.push("Reconcile remaining vendor commitments before finalizing.");
+  // An accepted quote whose bill has not come may be carried at the quoted
+  // price, but only when a current settled note on its line cites that quote.
+  // The close then counts the amount in the final cost (Jorge, 12/30).
+  for (const owed of review.commitments) {
+    if (
+      !current.some(
+        (e) =>
+          e.classification === "question" &&
+          e.resolved &&
+          e.line_id === owed.line_id &&
+          `quotes:${owed.quote_id}` in e.refs &&
+          matches(e),
+      )
+    )
+      blockers.push(
+        `Reconcile remaining vendor commitments: ${owed.name} has $${(owed.amount / 100).toFixed(2)} not billed yet. File the bill, or settle a note on that line to carry the quoted price.`,
+      );
+  }
   if (
     snapshot.records.change_orders.some(
       (c) =>

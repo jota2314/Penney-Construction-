@@ -52,6 +52,7 @@ export function calculateReview(snapshot: Snapshot, evidence: Evidence[] = []) {
   scopes.push(unallocated);
   const byLine = new Map(scopes.map(l => [l.id, l]));
   const findings: Finding[] = [];
+  const commitments: { quote_id: string; name: string; line_id: string; amount: number }[] = [];
   const gaps: string[] = [];
   const bills = rows("invoices").filter(b => !b.duplicate_of_id);
   for (const b of bills) {
@@ -94,7 +95,11 @@ export function calculateReview(snapshot: Snapshot, evidence: Evidence[] = []) {
     else if (unresolvedMatch && value > sum(linked, b => money(b.amount) ?? 0)) {
       gaps.push(`Accepted quote ${q.id} may already be billed; its unlinked bills must be reconciled before counting a remaining commitment.`);
       findings.push({ id: `commitment:${q.id}`, kind: "question", title: `${str(q.subcontractor_name) || scope.name}: check quote/bill match`, detail: "Potentially matching bills have no explicit quote link. Do not count the quote again as remaining cost.", action: "Match the accepted quote and bill scope; establish only the unbilled remainder.", line_id: scope.id, amount: null, refs: [`quotes:${q.id}`, ...scope.bill_ids.map(id => `invoices:${id}`)], evidence_state: "unverified" });
-    } else scope.unbilled_commitment += Math.max(0, value - sum(linked, b => money(b.amount) ?? 0));
+    } else {
+      const owed = Math.max(0, value - sum(linked, b => money(b.amount) ?? 0));
+      scope.unbilled_commitment += owed;
+      if (owed > 0) commitments.push({ quote_id: q.id, name: str(q.subcontractor_name) || scope.name, line_id: scope.id, amount: owed });
+    }
   }
   if (rows("material_orders").some(r => !["cancelled", "rejected"].includes(str(r.status)))) gaps.push("Material orders need a remaining-cost check; order status alone does not establish unbilled dollars.");
   if (rows("material_returns").some(r => r.status !== "cancelled")) gaps.push("Verify return credits against booked bills; a return request is not a received credit.");
@@ -152,7 +157,7 @@ export function calculateReview(snapshot: Snapshot, evidence: Evidence[] = []) {
     project: { id: project.id, name: str(project.name), number: str(project.project_number) },
     stage: { label: stage, basis: finalInvoice ? "Recorded job status and a sent invoice titled final; neither proves physical completion." : `Recorded status: ${recordedStage || "unknown"}.`, active_phases: activePhases, last_field_date: fieldDates.at(-1) ?? null, percent_complete: null },
     money: { cost_budget: estimate && !scopes.slice(0, -1).some(s => s.budget === null) ? sum(scopes, s => s.budget ?? 0) : null, recorded_cost: cost, vendor_cost: sum(scopes, s => s.vendor_cost), modeled_wages: sum(scopes, s => s.wages), net_minutes: sum(scopes, s => s.minutes), known_unbilled_commitments: sum(scopes, s => s.unbilled_commitment), contract, received, contract_remaining: contract === null ? null : contract - received, final_profit: null, remaining_cost: null, cost_is_lower_bound: gaps.length > 0 },
-    collections, scopes, findings, next_actions: next,
+    collections, commitments, scopes, findings, next_actions: next,
     coverage: { status: "partial" as const, explanation: "Current records reconciled. Final profit awaits remaining costs, source-document/field verification and payroll burden. Recorded receipts do not prove bank clearing.", gaps: [...new Set(gaps)], sources: Object.fromEntries(Object.entries(snapshot.records).map(([k, v]) => [k, v.length])), evidence_current: notes.filter(n => n.current).length, evidence_stale: notes.filter(n => !n.current).length },
   };
 }

@@ -23,6 +23,8 @@ export type FinanceRecord = {
     financial_basis?: string;
     final_cost?: number | null;
     payroll_burden?: number;
+    /** Accepted quotes not billed at close, counted at the quoted price. */
+    bills_to_come?: number;
     /** Null while overhead_pending lists the months still to come. */
     allocated_overhead?: number | null;
     overhead_pending?: string[];

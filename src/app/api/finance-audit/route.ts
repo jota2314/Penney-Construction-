@@ -207,7 +207,7 @@ export async function POST(request: NextRequest) {
       const { overhead_pending: _pending, ...kept } = closed;
       void _pending;
       const contract = Number(closed.contract);
-      const finalCost = Number(closed.cost) + Number(closed.payroll_burden) + overhead.allocated;
+      const finalCost = Number(closed.cost) + Number(closed.payroll_burden) + Number(closed.bills_to_come ?? 0) + overhead.allocated;
       const result = await db.rpc("complete_project_finance_overhead", {
         p_actor: user.id,
         p_project: input.project_id,
@@ -325,19 +325,22 @@ export async function POST(request: NextRequest) {
         throw new Error(
           "Choose an accessible, versioned final audit report from this project's Files.",
         );
+      // Accepted quotes not billed yet, carried at the quoted price.
+      const billsToCome = review.money.known_unbilled_commitments;
       // Closed before the month's overhead is in: no final cost or profit yet.
       const finalCost = overhead.allocated === null
         ? null
-        : review.money.recorded_cost + input.payroll_burden + overhead.allocated;
+        : review.money.recorded_cost + input.payroll_burden + billsToCome + overhead.allocated;
       const profit = finalCost === null ? null : review.money.contract! - finalCost;
       payload = {
         ...payload,
         final_cost: finalCost,
         payroll_burden: input.payroll_burden,
+        ...(billsToCome > 0 ? { bills_to_come: billsToCome, commitments: review.commitments } : {}),
         allocated_overhead: overhead.allocated,
         ...(overhead.allocated === null ? { overhead_pending: waiting.pending } : {}),
         overhead_allocation: overhead,
-        gross_profit: review.money.contract! - review.money.recorded_cost - input.payroll_burden,
+        gross_profit: review.money.contract! - review.money.recorded_cost - input.payroll_burden - billsToCome,
         profit,
         margin: review.money.contract && profit !== null ? profit / review.money.contract : null,
         report_file_id: file.id,

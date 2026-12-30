@@ -629,6 +629,7 @@ function FinalRow({ record: r, job }: { record: FinanceRecord; job?: ProjectHeal
         <p>
           Final revenue {money(r.payload.contract)} · Recorded costs {money(r.payload.cost)} · Additional payroll burden{" "}
           {money(r.payload.payroll_burden)} ·{" "}
+          {r.payload.bills_to_come ? `Bills still to come ${money(r.payload.bills_to_come)} · ` : ""}
           {r.payload.overhead_pending
             ? `Profit before overhead ${money(r.payload.gross_profit)}`
             : `Allocated actual overhead ${money(r.payload.allocated_overhead)} · Total final cost ${money(r.payload.final_cost)}`}{" "}

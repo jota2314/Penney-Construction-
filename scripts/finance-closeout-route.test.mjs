@@ -315,6 +315,19 @@ test("a finished job closes before its month's overhead is in, with no profit cl
   assert.deepEqual(JSON.parse(JSON.stringify([p.overhead_pending, p.allocated_overhead, p.final_cost, p.profit, p.margin, p.gross_profit])), [["2026-10"], null, null, null, null, 400000]);
 });
 
+test("bills still to come count in the final cost, now and when overhead is added", async () => {
+  const { state, post } = harness();
+  state.review.money.known_unbilled_commitments = 30000;
+  state.review.commitments = [{ quote_id: "q", name: "Glass Co", line_id: "scope-1", amount: 30000 }];
+  assert.equal((await post(finalize())).status, 200);
+  const p = state.calls.rpc[0].args.p_payload;
+  assert.deepEqual([p.cost, p.bills_to_come, p.gross_profit, p.final_cost, p.profit], [600000, 30000, 360000, 690000, 310000]);
+  const later = harness();
+  later.state.head = { id: FINAL, kind: "final", payload: { contract: 1000000, cost: 600000, payroll_burden: 0, bills_to_come: 30000, financial_basis: "basis-v1", overhead_pending: ["2026-10"] } };
+  assert.equal((await later.post({ action: "add_overhead", project_id: PROJECT, record_id: FINAL, overhead_fingerprint: "overhead-v1", overhead_accepted: true })).status, 200);
+  assert.equal(later.state.calls.rpc[0].args.p_payload.final_cost, 680000);
+});
+
 test("any other overhead problem still blocks the close", async () => {
   const { state, post } = harness();
   state.overhead.allocated = null; state.overhead.blockers = [...DEC, "2026-09: company net receipts must be positive before allocating overhead."];

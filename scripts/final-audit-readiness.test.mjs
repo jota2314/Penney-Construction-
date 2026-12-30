@@ -221,6 +221,22 @@ test("coverage reconciliation does not replace per-scope original-cost verificat
   assert.ok(readiness(snapshot, [resolution(snapshot)]).some((b) => /original cost documents/.test(b)));
 });
 
+test("an unbilled accepted quote is carried only by a current settled note on its line citing it", () => {
+  const snapshot = fixture();
+  snapshot.records.lines.push({ id: "glass", estimate_id: "e", description: "Glass", cost: 100 });
+  snapshot.records.quotes = [{ id: "quote", status: "accepted", amount: 300, subcontractor_name: "Glass Co", estimate_line_item_id: "glass" }];
+  const register = sourceRegister(snapshot);
+  const carry = { id: "carry", classification: "question", title: "Glass", action: "Carry the accepted quote price.", line_id: "glass", resolved: true, reviewed_at: snapshot.as_of, refs: { "quotes:quote": register["quotes:quote"] } };
+  const blocked = (note) => readiness(snapshot, [verified(snapshot), resolution(snapshot), ...(note ? [note] : [])]).some((b) => /vendor commitments: Glass Co has \$300\.00/.test(b));
+  assert.equal(blocked(null), true);
+  assert.equal(blocked({ ...carry, resolved: false }), true);
+  assert.equal(blocked({ ...carry, line_id: "l" }), true);
+  assert.equal(blocked({ ...carry, refs: { "quotes:quote": "old" } }), true);
+  assert.equal(blocked({ ...carry, refs: { "lines:glass": register["lines:glass"] } }), true);
+  assert.equal(blocked(carry), false);
+  assert.deepEqual(readiness(snapshot, [verified(snapshot), resolution(snapshot), carry]), []);
+});
+
 test("resolved coverage cannot dismiss calculated financial and labor faults", () => {
   const cases = [
     [(s) => { s.records.invoices[0].amount = null; }, /no usable amount/],
