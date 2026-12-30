@@ -1,6 +1,5 @@
 "use client";
 
-import { uncoveredChangeOrders } from "@/lib/schedule/change-order-coverage";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -30,7 +29,6 @@ import {
   ListChecks,
   GanttChartSquare,
   List,
-  ShieldAlert,
 } from "lucide-react";
 import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
 import { useRouter } from "next/navigation";
@@ -96,7 +94,6 @@ interface ProjectScheduleTabProps {
   projectAddress?: string | null;
   phases: SchedulePhase[];
   lineItems: LineItemOption[];
-  changeOrders: { id: string; status: string; title: string; change_order_number: number }[];
   employees: EmployeeOption[];
   userId: string;
 }
@@ -191,14 +188,11 @@ export function ProjectScheduleTab({
   projectType,
   projectAddress,
   phases: initialPhases,
-  changeOrders,
   lineItems,
   employees,
 }: ProjectScheduleTabProps) {
   const [phases, setPhases] = useState(initialPhases);
   useEffect(() => { setPhases(initialPhases); }, [initialPhases]);
-  const [suggestedScope, setSuggestedScope] = useState<{ name: string; lineId: string } | null>(null);
-  const missingCOs = uncoveredChangeOrders(changeOrders, lineItems, phases);
   const [showAdd, setShowAdd] = useState(false);
   const [buildingPlan, setBuildingPlan] = useState(false);
   const [buildResult, setBuildResult] = useState<string | null>(null);
@@ -208,8 +202,6 @@ export function ProjectScheduleTab({
   // The chart is how the schedule gets read — open on it. The list is where a
   // phase gets edited, one tap away.
   const [view, setView] = useState<"list" | "gantt">("gantt");
-  const [showIssues, setShowIssues] = useState(false);
-  const [ganttFocus, setGanttFocus] = useState<{ id: string; n: number } | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [notifyResult, setNotifyResult] = useState<ScheduleNotifyResult | null>(null);
   const [confirmPhaseId, setConfirmPhaseId] = useState<string | null>(null);
@@ -356,7 +348,7 @@ export function ProjectScheduleTab({
   const shortTerm = phases
     .filter((p) => p.phase_scope === "daily" && p.end_date >= today && p.start_date <= weekOut)
     .sort((a, b) => a.start_date.localeCompare(b.start_date));
-  const { total: totalPhases, completed: completedPhases, percent: progress } = scheduleProgress(phases);
+  const { total: totalPhases, completed: completedPhases } = scheduleProgress(phases);
   const overduePhases = deriveScheduleHealth({ status: "in_progress", phases: effectiveMasterPhases, today }).overdueCount;
 
   async function handleBuildFromEstimate() {
@@ -532,21 +524,6 @@ export function ProjectScheduleTab({
   const issueMap = useMemo(() => issuesByPhase(sequenceIssues), [sequenceIssues]);
   // What waits on what — inferred from the same trade order, drawn as arrows.
   const phaseLinks = useMemo(() => inferDependencies(effectiveMasterPhases as SequencePhase[]), [effectiveMasterPhases]);
-  const conflictCount = sequenceIssues.filter((i) => i.severity === "conflict").length;
-  const warningCount = sequenceIssues.length - conflictCount;
-
-  /**
-   * Point at a phase. In the chart that means selecting it there — being
-   * thrown back to the list to read one issue is the thing Jorge asked us to
-   * stop doing. Only an explicit "edit" leaves the chart.
-   */
-  function openPhase(id: string) {
-    if (view === "gantt") {
-      setGanttFocus((prev) => ({ id, n: (prev?.n ?? 0) + 1 }));
-      return;
-    }
-    editPhaseInList(id);
-  }
 
   function editPhaseInList(id: string) {
     setView("list");
@@ -558,58 +535,22 @@ export function ProjectScheduleTab({
 
   return (
     <div className="space-y-5">
-      {missingCOs.length > 0 && <section className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3" aria-label="Change orders needing scheduling">
-        <h3 className="font-semibold">Approved change orders needing scheduling</h3>
-        <p className="text-sm text-muted-foreground">Approval adds scope, not time. Review the work and dependencies before changing the dates clients see.</p>
-        {missingCOs.map(co => <div key={co.id} className="flex items-center justify-between gap-3 text-sm">
-          <div><p className="font-medium">CO #{co.change_order_number}: {co.title}</p><p className="text-xs text-muted-foreground">{co.noBudgetLink ? "No linked line item in the current estimate — check the change order first." : co.missingLineIds.length + " scope items have no linked project phase."}</p></div>
-          {!co.noBudgetLink && <Button size="sm" variant="outline" onClick={() => {
-            const lineId = co.missingLineIds[0];
-            setSuggestedScope({ name: lineItems.find(l => l.id === lineId)?.description ?? co.title, lineId });
-            setShowAdd(true); setAddAssignees(new Set());
-          }}>Schedule work</Button>}
-        </div>)}
-      </section>}
-      <section className="overflow-hidden rounded-2xl border bg-card shadow-sm">
-        <div className="p-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15">
-              <Calendar className="h-5 w-5 text-amber-500" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <h2 className="text-base font-semibold">Project Schedule</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {totalPhases === 0
-                  ? "Build the job in the order the work needs to happen"
-                  : `${totalPhases - completedPhases} active · ${completedPhases} done`}
-                {overduePhases > 0 && (
-                  <span className="ml-1 text-red-400">· {overduePhases} overdue</span>
-                )}
-              </p>
-            </div>
-            {totalPhases > 0 && (
-              <div className="text-right">
-                <p className="text-lg font-semibold tabular-nums">{progress}%</p>
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">complete</p>
-              </div>
-            )}
-          </div>
-
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">
+          Schedule
           {totalPhases > 0 && (
-            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-amber-500 transition-all"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {completedPhases} of {totalPhases} done
+              {overduePhases > 0 && <span className="text-red-400"> · {overduePhases} overdue</span>}
+            </span>
           )}
-        </div>
-        <div className="grid grid-cols-3 gap-px border-t bg-border">
+        </h2>
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={handleBuildFromEstimate}
             disabled={buildingPlan}
-            className="flex h-11 items-center justify-center gap-2 bg-card text-sm font-medium text-sky-400 transition-colors hover:bg-muted/40 disabled:opacity-50"
+            className="flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium text-sky-400 transition-colors hover:bg-muted/40 disabled:opacity-50"
           >
             {buildingPlan ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListChecks className="h-4 w-4" />}
             From Estimate
@@ -626,7 +567,7 @@ export function ProjectScheduleTab({
                 );
               }
             }}
-            className="flex h-11 items-center justify-center gap-2 bg-card text-sm font-medium text-violet-400 transition-colors hover:bg-muted/40"
+            className="flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium text-violet-400 transition-colors hover:bg-muted/40"
           >
             <Bot className="h-4 w-4" />
             Plan with AI
@@ -634,17 +575,16 @@ export function ProjectScheduleTab({
           <button
             type="button"
             onClick={() => {
-              setSuggestedScope(null);
               setShowAdd(true);
               setAddAssignees(new Set());
             }}
-            className="flex h-11 items-center justify-center gap-2 bg-card text-sm font-semibold text-amber-500 transition-colors hover:bg-muted/40"
+            className="flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium text-amber-500 transition-colors hover:bg-muted/40"
           >
             <Plus className="h-4 w-4" />
             Add Phase
           </button>
         </div>
-      </section>
+      </div>
 
       {mutationError && (
         <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
@@ -854,7 +794,6 @@ export function ProjectScheduleTab({
           </BottomSheetHeader>
           <BottomSheetBody>
         <form
-          key={suggestedScope?.lineId ?? "new"}
           onSubmit={(e) => {
             e.preventDefault();
             handleAddPhase(new FormData(e.currentTarget));
@@ -866,7 +805,6 @@ export function ProjectScheduleTab({
               <label className="text-xs text-muted-foreground">Phase Name *</label>
               <input
                 name="name"
-                defaultValue={suggestedScope?.name ?? ""}
                 required
                 placeholder="e.g. Demolition, Framing, Electrical rough-in..."
                 className="w-full mt-1 rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
@@ -916,7 +854,6 @@ export function ProjectScheduleTab({
               </label>
               <select
                 name="estimate_line_item_id"
-                defaultValue={suggestedScope?.lineId ?? ""}
                 disabled={lineItems.length === 0}
                 className="w-full mt-1 rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-50"
               >
@@ -1043,48 +980,6 @@ export function ProjectScheduleTab({
         </BottomSheetContent>
       </BottomSheet>
 
-      {/* Short term — the crew's day plans this week (internal, never client-facing) */}
-      {shortTerm.length > 0 && (
-        <section className="rounded-2xl border bg-card p-4">
-          <div className="mb-2.5 flex items-center justify-between">
-            <h3 className="flex items-center gap-2 text-sm font-semibold">
-              <Clock className="h-4 w-4 text-amber-500" />
-              Short term — this week
-            </h3>
-            <span className="text-[11px] text-muted-foreground">crew days · internal only</span>
-          </div>
-          <div className="space-y-1.5">
-            {shortTerm.map((p) => {
-              const dayLabel =
-                p.start_date === today
-                  ? "Today"
-                  : p.start_date === tomorrow
-                    ? "Tomorrow"
-                    : new Date(`${p.start_date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" });
-              return (
-                <div key={p.id} className="flex items-center gap-2.5 rounded-lg border bg-background px-3 py-2">
-                  <span
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                      p.start_date === today ? "bg-amber-500/15 text-amber-500" : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    {dayLabel}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-sm">{p.name}</span>
-                  {(p.assigned_employee_ids?.length ?? 0) > 0 && (
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
-                      <Users className="h-3 w-3" />
-                      {p.assigned_employee_ids!.length}
-                    </span>
-                  )}
-                  {p.status === "completed" && <CheckCircle className="h-3.5 w-3.5 shrink-0 text-emerald-500" />}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
       {/* Phase list — the PLAN (master schedule, what the client sees) */}
       {masterPhases.length === 0 ? (
         <div className="rounded-2xl border border-dashed bg-card/50 px-6 py-12 text-center text-muted-foreground">
@@ -1130,64 +1025,12 @@ export function ProjectScheduleTab({
             </div>
           </div>
 
-          {sequenceIssues.length > 0 && (
-            <div className="mb-3 overflow-hidden rounded-2xl border border-amber-500/40 bg-amber-500/5">
-              <button
-                type="button"
-                onClick={() => setShowIssues((v) => !v)}
-                aria-expanded={showIssues}
-                className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left"
-              >
-                <ShieldAlert className={`h-4 w-4 shrink-0 ${conflictCount > 0 ? "text-red-400" : "text-amber-500"}`} />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold">
-                    {conflictCount > 0
-                      ? `${conflictCount} sequencing conflict${conflictCount === 1 ? "" : "s"}`
-                      : `${warningCount} thing${warningCount === 1 ? "" : "s"} to check`}
-                    {conflictCount > 0 && warningCount > 0 && (
-                      <span className="font-normal text-muted-foreground"> · {warningCount} to check</span>
-                    )}
-                  </span>
-                  <span className="block text-[11px] text-muted-foreground">
-                    Work scheduled out of order. Nothing has been moved.
-                  </span>
-                </span>
-                <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${showIssues ? "rotate-180" : ""}`}
-                />
-              </button>
-              {showIssues && (
-                <ul className="space-y-px border-t border-amber-500/20 bg-card/40">
-                  {[...sequenceIssues]
-                    .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "conflict" ? -1 : 1))
-                    .map((issue, i) => (
-                      <li key={`${issue.rule}-${issue.phaseId}-${i}`}>
-                        <button
-                          type="button"
-                          onClick={() => openPhase(issue.phaseId)}
-                          className="flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/40"
-                        >
-                          <span
-                            className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                              issue.severity === "conflict" ? "bg-red-400" : "bg-amber-500"
-                            }`}
-                          />
-                          <span className="text-xs leading-relaxed">{issue.message}</span>
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              )}
-            </div>
-          )}
-
           {view === "gantt" && (
             <ScheduleGantt
               phases={masterPhases}
               cascade={cascadeMap}
               issues={issueMap}
               links={phaseLinks}
-              focus={ganttFocus}
               employees={employees}
               onStatusChange={handleUpdateStatus}
               onConfirmPhase={(id, currentlyConfirmed) => {
@@ -1510,6 +1353,48 @@ export function ProjectScheduleTab({
                       </div>
                     )}
                   </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Short term — the crew's day plans this week (internal, never client-facing) */}
+      {shortTerm.length > 0 && (
+        <section className="rounded-2xl border bg-card p-4">
+          <div className="mb-2.5 flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              <Clock className="h-4 w-4 text-amber-500" />
+              Short term — this week
+            </h3>
+            <span className="text-[11px] text-muted-foreground">crew days · internal only</span>
+          </div>
+          <div className="space-y-1.5">
+            {shortTerm.map((p) => {
+              const dayLabel =
+                p.start_date === today
+                  ? "Today"
+                  : p.start_date === tomorrow
+                    ? "Tomorrow"
+                    : new Date(`${p.start_date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" });
+              return (
+                <div key={p.id} className="flex items-center gap-2.5 rounded-lg border bg-background px-3 py-2">
+                  <span
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                      p.start_date === today ? "bg-amber-500/15 text-amber-500" : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {dayLabel}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm">{p.name}</span>
+                  {(p.assigned_employee_ids?.length ?? 0) > 0 && (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                      <Users className="h-3 w-3" />
+                      {p.assigned_employee_ids!.length}
+                    </span>
+                  )}
+                  {p.status === "completed" && <CheckCircle className="h-3.5 w-3.5 shrink-0 text-emerald-500" />}
                 </div>
               );
             })}

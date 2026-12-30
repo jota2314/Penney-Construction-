@@ -1,8 +1,6 @@
 "use client";
 
 import { scheduleProgress as getScheduleProgress } from "@/lib/schedule/progress";
-import { ScheduleReconciliation } from "@/components/projects/schedule-reconciliation";
-import { InspectionScheduleSection } from "@/components/projects/inspection-schedule-section";
 import { useState } from "react";
 import { useVisibleRefresh } from "@/lib/hooks/use-visible-refresh";
 import Link from "next/link";
@@ -283,7 +281,6 @@ export function ProjectDetailTabs({
     { value: "finances", label: "Money", icon: DollarSign, count: 0, show: true },
   ].filter((item) => item.show);
 
-  const scheduleVersion = project.status + ":" + schedulePhases.map(p => [p.id, p.updated_at, p.status, p.start_date, p.end_date, p.actual_completed_at].join(":")).join("|");
   const { total: masterPhaseCount, completed: completedPhaseCount, percent: scheduleProgress } = getScheduleProgress(schedulePhases);
   const projectValue = Number(financials?.adjusted_contract)
     || Number(project.contract_value)
@@ -677,8 +674,6 @@ export function ProjectDetailTabs({
 
       {/* ── Schedule Tab ── */}
       <TabsContent value="schedule">
-        <ScheduleReconciliation projectId={project.id} refreshKey={scheduleVersion} />
-        <InspectionScheduleSection projectId={project.id} refreshKey={scheduleVersion} />
         <ProjectScheduleTab
           projectId={project.id}
           projectName={project.name}
@@ -686,7 +681,6 @@ export function ProjectDetailTabs({
           projectType={project.project_type}
           projectAddress={project.address}
           phases={schedulePhases}
-          changeOrders={changeOrders}
           lineItems={estimateLineItems}
           employees={employeeOptions}
           userId={userId}
