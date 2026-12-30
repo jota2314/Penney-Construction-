@@ -113,7 +113,7 @@ export async function POST(request: Request) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
-    const { bidPackageId, customSubject, customBody, selectedFiles } = await request.json();
+    const { bidPackageId, customSubject, customBody, selectedFiles, onlySelected } = await request.json();
     if (!bidPackageId) {
       return NextResponse.json({ error: "bidPackageId required" }, { status: 400 });
     }
@@ -193,6 +193,11 @@ export async function POST(request: Request) {
       }
     } else {
       fileAttachments = await getProjectAttachments(supabase, pkg.project_id);
+    }
+
+    // The person approved an exact list of files: nothing goes out unless every one of them is really attached.
+    if (onlySelected && (!selectedFiles?.length || fileAttachments.length !== selectedFiles.length)) {
+      return NextResponse.json({ error: "One of the files could not be opened" }, { status: 409 });
     }
 
     const results: { subId: string; name: string; success: boolean; error?: string }[] = [];

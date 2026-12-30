@@ -6,6 +6,7 @@ import { UploadQueueBanner } from "@/components/schedule/upload-queue-banner";
 import { ImpersonationBanner } from "@/components/layout/impersonation-banner";
 import { PullToRefresh } from "@/components/ui/pull-to-refresh";
 import { requireAuth } from "@/lib/auth/require-auth";
+import { canUseRobot } from "@/lib/robot/access";
 import { ROLE_LABELS } from "@/lib/constants/roles";
 import { canManageFeed } from "@/lib/auth/feed-permissions";
 import { FeedPermissionsProvider } from "@/components/providers/feed-permissions-provider";
@@ -47,7 +48,7 @@ export default async function AppLayout({
         email={user.profile?.email ?? user.email}
       />
       {/* Floating AI chat — available on every page */}
-      <FloatingChat />
+      <FloatingChat robot={canUseRobot({ email: user.email || user.realProfile?.email, role: user.realProfile?.role, isImpersonating: user.isImpersonating })} />
       {/* Background upload progress for daily-log photos — survives
           composer dismiss and route navigation. */}
       <UploadQueueBanner />
