@@ -5,6 +5,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { cleanSchema } from "../../src/lib/robot/connector";
 import { isScreen, placeOf } from "../../src/lib/robot/own-tools";
 import { effectOf, isListed } from "../../src/lib/robot/policy";
+import { aloud, asks } from "../../src/lib/robot/aloud";
 import { canUseRobot } from "../../src/lib/robot/access";
 import { robot } from "../../src/lib/robot/run";
 import type { RobotAsk, RobotEvent } from "../../src/lib/robot/types";
@@ -125,9 +126,23 @@ test("prices that are out, and people's records, need a tap", () => {
   assert.equal(effectOf("update_project", { contract_value: 1 }), "ask");
 });
 test("screens: the app's own only", () => {
-  for (const p of [`/projects/${JOB}?tab=invoices`, "/board", `/projects/${JOB}/estimates/${DRAFT}`]) assert.ok(isScreen(p), p);
-  for (const p of ["https://x.y", "//x.y", "/api/robot", `/projects/${JOB}?tab=x&u=1`, "/settings"]) assert.ok(!isScreen(p), p);
+  for (const p of [`/projects/${JOB}?tab=invoices`, `/projects/${JOB}?tab=finances#fin-change-orders`, "/board", `/projects/${JOB}/estimates/${DRAFT}`]) assert.ok(isScreen(p), p);
+  for (const p of ["https://x.y", "//x.y", "/api/robot", `/projects/${JOB}?tab=x&u=1`, `/projects/${JOB}?tab=finances#x`, `/projects/${JOB}?tab=files#fin-labor`, "/settings"]) assert.ok(!isScreen(p), p);
   assert.equal(placeOf("create_estimate", { project_id: JOB }, JSON.stringify({ estimate: { id: DRAFT } }))?.href, `/projects/${JOB}/estimates/${DRAFT}`);
+  const money = readFileSync("src/components/projects/project-finances-tab.tsx", "utf8");
+  for (const [tool, tab] of [["create_change_order", "finances#fin-change-orders"], ["create_client_invoice", "finances#fin-invoices"], ["record_client_payment", "finances#fin-invoices"], ["file_bill", "invoices"], ["draft_sub_change_order", "subs"], ["add_schedule_items", "schedule"]]) {
+    const href = placeOf(tool, { project_id: JOB }, "{}")?.href ?? "";
+    assert.equal(href, `/projects/${JOB}?tab=${tab}`);
+    assert.ok(isScreen(href), href);
+  }
+  for (const id of ["change-orders", "invoices", "contract", "budget", "labor", "committed"]) assert.ok(money.includes(`id="fin-${id}"`), id);
+});
+test("read out loud: names not links, short, and the question is always said", () => {
+  assert.equal(aloud(`What's it for on [Frechette](/projects/${JOB})?`), "What's it for on Frechette?");
+  const long = aloud(`Nine jobs owe us $106,924.67:\n\n${"- [Breen](/projects/x): $24,343.45, sent Dec 15\n".repeat(12)}`);
+  assert.ok(long.length < 330 && long.startsWith("Nine jobs owe us $106,924.67") && long.endsWith("The rest is on your screen."), long);
+  assert.ok(aloud(`${"This is one sentence about it. ".repeat(20)}Should I send it?`).endsWith("Should I send it?"));
+  assert.ok(asks("What is it for? ") && !asks("Is it? Yes."));
 });
 test("who has it", () => {
   assert.ok(canUseRobot({ email: "JBetancur@penneyconstructioninc.com", role: "precon_manager" }));

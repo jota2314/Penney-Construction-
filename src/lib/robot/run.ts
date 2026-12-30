@@ -6,7 +6,7 @@ import { cardFor, NoCard } from "./card";
 import { callTool, failed, listTools, type Connector, type Result } from "./connector";
 import { OPEN_SCREEN, OWN_TOOLS, placeOf, runOwn } from "./own-tools";
 import { effectOf, plain, PREVIEWS, type Effect } from "./policy";
-import { screenNote, SYSTEM } from "./prompt";
+import { screenNote, SYSTEM, type Job } from "./prompt";
 import type { Card, RobotAsk, RobotEvent } from "./types";
 
 /**
@@ -110,7 +110,9 @@ export async function robot(ask: RobotAsk, emit: (e: RobotEvent) => void, d: Dep
     if (said) {
       await log("said", said);
       for (const f of ask.files ?? []) if (f.picture) next.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: f.picture } });
-      next.push({ type: "text", text: `${screenNote(d.who, ask.seen, ask.files)}\n\n${said}` });
+      // A help only: without it the assistant still looks jobs up.
+      const jobs = ask.messages.length ? [] : ((await db.from("projects").select("id, name, status").in("status", ["lead", "estimating", "proposal_sent", "contracted", "in_progress", "audit"])).data ?? []) as Job[];
+      next.push({ type: "text", text: `${screenNote(d.who, ask.seen, ask.files, jobs, ask.aloud)}\n\n${said}` });
     }
     if (!next.length) return emit({ type: "error", text: "Say or type what you need." });
     push({ role: "user", content: next });

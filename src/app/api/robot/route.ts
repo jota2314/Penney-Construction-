@@ -18,6 +18,7 @@ const Body = z.object({
     marks: z.array(z.object({ name: z.string().max(200), text: z.string().max(1500), links: z.array(z.string().max(300)).max(8) })).max(12),
   }).optional(),
   files: z.array(z.object({ name: z.string().max(255), path: z.string().regex(UPLOAD_PATH), picture: z.string().max(900_000).optional() })).max(5).optional(),
+  aloud: z.boolean().optional(),
   answers: z.object({ ready: z.array(z.object({ type: z.literal("tool_result"), tool_use_id: z.string() }).loose()).max(60), yes: z.array(z.string()).max(60) }).optional(),
 });
 

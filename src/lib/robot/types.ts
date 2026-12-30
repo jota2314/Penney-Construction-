@@ -24,5 +24,7 @@ export type RobotAsk = {
   said?: string;
   seen?: Seen;
   files?: Added[];
+  /** They said it out loud, and the answer is read out loud to them. */
+  aloud?: boolean;
   answers?: { ready: Anthropic.ToolResultBlockParam[]; yes: string[] };
 };
