@@ -32,8 +32,8 @@ export function OrderTracker({ orders, onApprove, onNew }: {
     return (
       <div className="mx-auto max-w-2xl py-10 text-center">
         <h2 className={cn(styles.display, "text-3xl")}>No orders yet</h2>
-        <p className="mx-auto mt-3 max-w-sm text-pretty text-muted-foreground">Order something and you can follow it here until it is on the job.</p>
-        <Button size="lg" className="mt-6 h-14 px-8 text-base" onClick={onNew}>Order material</Button>
+        <p className="mx-auto mt-3 max-w-sm text-pretty text-muted-foreground">Ask Rick for something and you can follow it here until it is done.</p>
+        <Button size="lg" className="mt-6 h-14 px-8 text-base" onClick={onNew}>Ask Rick</Button>
       </div>
     );
   }
@@ -62,21 +62,21 @@ function OrderCard({ order, now, saving, onApprove }: { order: TrackedOrder; now
   const needsMe = order.canApprove;
   return (
     <article aria-label={`${order.job}, order ${order.number}`}>
-      <p className="font-medium text-muted-foreground">{order.job}{!order.mine && `, for ${order.requestedBy}`}</p>
+      <p className="font-medium text-muted-foreground">{order.toShop && "Pick up at "}{order.job}{!order.mine && `, for ${order.requestedBy}`}</p>
       <h2 className={cn(styles.display, "mt-1 text-[1.9rem] sm:text-4xl")}>{needsMe ? "Needs your OK" : at.headline}</h2>
       <p className="mt-2 text-muted-foreground">{needsMe ? "It has things to buy. OK it and it goes to Rick." : at.detail}</p>
-      <div className="mt-5"><Road step={at.step} /></div>
+      <div className="mt-5"><Road step={at.step} pickup={order.toShop} /></div>
       <ul className="mt-6 grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4">
         {order.lines.map((l) => <Item key={l.id} line={l} />)}
       </ul>
-      <p className="mt-4 text-sm text-muted-foreground">{[order.number, order.neededBy && `needed ${day(order.neededBy)}`, order.dropOff && `leave it at: ${order.dropOff}`, order.urgent && "urgent"].filter(Boolean).join(", ")}</p>
+      <p className="mt-4 text-sm text-muted-foreground">{[order.number, order.neededBy && `needed ${day(order.neededBy)}`, order.dropOff && `${order.toShop ? "it is at" : "leave it at"}: ${order.dropOff}`, order.urgent && "urgent"].filter(Boolean).join(", ")}</p>
       {needsMe && <Button size="lg" className="mt-4 h-14 w-full text-base" disabled={saving} onClick={onApprove}>{saving ? "Saving..." : "OK to buy"}</Button>}
     </article>
   );
 }
 
 function Item({ line }: { line: RunLine }) {
-  const where = line.status === "loaded" ? "On the truck" : line.status === "short" ? "Could not get" : line.source === "shop" ? "At the shop" : line.store ?? "To buy";
+  const where = line.status === "loaded" ? "On the truck" : line.status === "short" ? "Could not get" : line.from ? `At ${line.from.name}` : line.source === "shop" ? "At the shop" : line.store ?? "To buy";
   return (
     <li className="min-w-0">
       <MaterialPicture kind={line.kind} src={line.imageUrl} name={line.name} className={cn("aspect-square w-full", line.status === "short" && "opacity-40")} />
@@ -93,7 +93,7 @@ function PastOrder({ order, now }: { order: TrackedOrder; now: Date }) {
     <li className="py-1">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 py-2 text-left">
         <span className="min-w-0 flex-1">
-          <span className="block font-medium">{order.job}</span>
+          <span className="block font-medium">{order.toShop && "Pick up at "}{order.job}</span>
           <span className={cn("block text-sm", at.stopped ? "text-destructive" : "text-muted-foreground")}>{at.headline}{at.detail && `. ${at.detail}`}</span>
         </span>
         <ChevronDown className={cn("h-5 w-5 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />

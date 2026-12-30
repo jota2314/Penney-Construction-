@@ -75,7 +75,7 @@ export function RunBoard({ orders, sites, today, tomorrow, onMark, onApprove, on
     };
   }, [orders, plan, tomorrow]);
 
-  const jobOf = useMemo(() => new Map(orders.map((o) => [o.id, o.job])), [orders]);
+  const jobOf = useMemo(() => new Map(orders.map((o) => [o.id, o.toShop ? "the shop" : o.job])), [orders]);
   const open = picked === "none" ? null : route.some((s) => s.key === picked) ? picked : route[0]?.key ?? null;
   const drops = route.flatMap((s) => s.orders.map((o) => ({ orderId: o.id, minutes: s.arrive })));
   const out = going.some((o) => o.outAt);
@@ -124,13 +124,13 @@ export function RunBoard({ orders, sites, today, tomorrow, onMark, onApprove, on
               <div className="mt-5">
                 <RouteMap
                   from={plan.at ?? SHOP} active={open} onPick={setPicked}
-                  stops={route.flatMap((s, i) => (s.place ? [{ key: s.key, n: i + 1, title: s.title, place: s.place, job: s.kind === "job" }] : []))}
+                  stops={route.flatMap((s, i) => (s.place ? [{ key: s.key, n: i + 1, title: s.title, place: s.place, job: s.kind === "job" || s.kind === "back" }] : []))}
                 />
               </div>
               <div className="mt-4 flex gap-2">
                 {!!drops.length && (unsaid || out) && (
                   <Button size="lg" variant={unsaid ? "default" : "outline"} className="h-14 flex-1 text-base" disabled={saving} onClick={() => run("start", () => onStart(drops))}>
-                    {touched === "start" ? "Telling them..." : unsaid ? "Start run and tell the jobs" : "Update their times"}
+                    {touched === "start" ? "Telling them..." : unsaid ? "Start run and tell everybody" : "Update their times"}
                   </Button>
                 )}
                 {plan.order && <Button size="lg" variant="outline" className="h-14" onClick={() => setPlan((p) => ({ ...p, order: null }))}>Shortest</Button>}
@@ -205,7 +205,7 @@ function OrderRow({ order: o, children }: { order: RunOrder; children: React.Rea
   return (
     <li className="flex items-center gap-4 py-4">
       <div className="min-w-0 flex-1">
-        <p className="font-semibold">{o.job}{o.urgent && <Urgent />}</p>
+        <p className="font-semibold">{o.toShop && "Pick up at "}{o.job}{o.urgent && <Urgent />}</p>
         <p className="text-sm text-muted-foreground">{o.lines.map((l) => `${amount(l)} ${l.name}`).join(", ")}</p>
         <p className="text-sm text-muted-foreground">{o.requestedBy}{o.neededBy && `, needed ${day(o.neededBy)}`}</p>
       </div>
@@ -221,22 +221,23 @@ function StopRow({ stop, n, open, arrive, saving, touched, jobOf, onOpen, onUp, 
 }) {
   const branches = stop.kind === "store" ? STORES.find((s) => s.name === stop.title)?.branches ?? [] : [];
   const left = stop.lines.filter((l) => !l.status).length;
+  const drops = stop.kind === "job" || stop.kind === "back";
   const noStore = stop.kind === "store" && stop.key === "store:";
   const to = stop.kind === "store" ? `${stop.title}, ${stop.address ?? "North Shore MA"}` : stop.address;
   return (
     <li className="border-b">
       <button type="button" aria-expanded={open} onClick={onOpen} className="flex w-full items-center gap-4 py-4 text-left">
-        <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center text-base font-bold tabular-nums text-white", stop.kind === "job" ? "rounded-full bg-neutral-900 dark:bg-white dark:text-black" : "rounded-md bg-primary")}>{n}</span>
+        <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center text-base font-bold tabular-nums text-white", drops ? "rounded-full bg-neutral-900 dark:bg-white dark:text-black" : "rounded-md bg-primary")}>{n}</span>
         <span className="min-w-0 flex-1">
-          <span className="block text-lg font-semibold leading-snug">{stop.title}{stop.urgent && <Urgent />}</span>
+          <span className="block text-lg font-semibold leading-snug">{stop.kind === "take" && "Pick up at "}{stop.title}{stop.urgent && <Urgent />}</span>
           <span className="block text-sm text-muted-foreground">
-            {[stop.kind === "job" ? `Drop ${stop.orders.reduce((t, o) => t + o.lines.length, 0)}` : stop.kind === "extra" ? "Added stop" : `Pick up ${left}`,
+            {[drops ? `Drop ${stop.orders.reduce((t, o) => t + o.lines.length, 0)}` : stop.kind === "extra" ? "Added stop" : `Pick up ${left}`,
               arrive && `about ${arrive}`, stop.drive ? `${stop.drive} min drive` : null].filter(Boolean).join(", ")}
           </span>
         </span>
         <ChevronDown className={cn("h-5 w-5 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
       </button>
-      {stop.tooEarly && <p className="-mt-2 pb-3 pl-[3.25rem] text-sm font-medium text-destructive">You still need to pick up for this job first.</p>}
+      {stop.tooEarly && <p className="-mt-2 pb-3 pl-[3.25rem] text-sm font-medium text-destructive">{stop.kind === "back" ? "You still have things to pick up for the shop first." : "You still need to pick up for this job first."}</p>}
       {open && (
         <div className="pb-5">
           {!noStore && <div className="flex gap-2">
@@ -260,7 +261,7 @@ function StopRow({ stop, n, open, arrive, saving, touched, jobOf, onOpen, onUp, 
                     <Picture line={line} />
                     <span className="min-w-0 flex-1">
                       <span className="block font-semibold leading-snug"><span className="tabular-nums">{amount(line)}</span> {line.name}</span>
-                      <span className="block text-sm text-muted-foreground">{[line.note, line.bin && `Bin ${line.bin}`, `for ${jobOf.get(line.orderId)}`].filter(Boolean).join(", ")}</span>
+                      <span className="block text-sm text-muted-foreground">{[line.note, line.bin && `Bin ${line.bin}`, line.from ? `goes to ${jobOf.get(line.orderId)}` : `for ${jobOf.get(line.orderId)}`].filter(Boolean).join(", ")}</span>
                       <span className={cn("block text-sm font-medium", line.status === "short" ? "text-destructive" : line.status ? "text-emerald-700 dark:text-emerald-400" : "text-primary")}>
                         {touched === line.id ? "Saving..." : line.status === "short" ? "Could not get it" : line.status ? "On the truck" : "Tap when it's on the truck"}
                       </span>
@@ -278,14 +279,14 @@ function StopRow({ stop, n, open, arrive, saving, touched, jobOf, onOpen, onUp, 
             const waitingOn = o.lines.filter((l) => !l.status).length;
             return (
               <div key={o.id} className="mt-4">
-                <p className="text-sm text-muted-foreground">{[`For ${o.requestedBy}`, o.dropOff && `leave it at: ${o.dropOff}`, o.neededBy && `needed ${day(o.neededBy)}`].filter(Boolean).join(", ")}</p>
+                <p className="text-sm text-muted-foreground">{[`For ${o.requestedBy}`, o.dropOff && `${o.toShop ? "it was at" : "leave it at"}: ${o.dropOff}`, o.neededBy && `needed ${day(o.neededBy)}`].filter(Boolean).join(", ")}</p>
                 <ul className="mt-2 grid grid-cols-4 gap-2">
                   {o.lines.map((l) => (
                     <li key={l.id} className="min-w-0"><Picture line={l} fill /><p className="mt-1 text-xs leading-snug">{amount(l)} {l.name}</p></li>
                   ))}
                 </ul>
                 <Button size="lg" className="mt-3 h-14 w-full text-base" disabled={saving || o.status !== "ready"} onClick={() => onDeliver(o)}>
-                  {touched === o.id ? "Saving..." : waitingOn ? `${count(waitingOn, "thing")} still to pick up` : "Delivered"}
+                  {touched === o.id ? "Saving..." : waitingOn ? `${count(waitingOn, "thing")} still to pick up` : stop.kind === "back" ? "Dropped at the shop" : "Delivered"}
                 </Button>
               </div>
             );

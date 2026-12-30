@@ -12,7 +12,7 @@ const REFRESH_MS = 30_000;
 /** Ordering and following an order, side by side. The crew app and the office app both use it. */
 export function OrderHub({ jobs, orders, initialJobId, firstName, start, onSend, onApprove }: {
   jobs: JobOption[]; orders: TrackedOrder[]; initialJobId?: string | null; firstName?: string | null; start: "new" | "orders";
-  onSend: (order: { projectId: string; said: string; draft: OrderDraft }) => Promise<{ number?: string; waitingOnPm?: boolean; error?: string }>;
+  onSend: (order: { projectId: string; said: string; draft: OrderDraft }) => Promise<{ number?: string; waitingOnPm?: boolean; alsoWithRick?: boolean; error?: string }>;
   onApprove: (id: string) => Promise<{ error?: string }>;
 }) {
   const [tab, setTab] = useState(start);
@@ -31,7 +31,7 @@ export function OrderHub({ jobs, orders, initialJobId, firstName, start, onSend,
   return (
     <div className="mx-auto w-full max-w-5xl">
       <Tabs value={tab} onChange={setTab} tabs={[
-        { value: "new", label: "Order" },
+        { value: "new", label: "New" },
         { value: "orders", label: "Where is it?", count: open.length, alert: open.some((o) => o.canApprove) },
       ]} />
       {/* Stays mounted, so looking at an order does not lose the one being talked through. */}

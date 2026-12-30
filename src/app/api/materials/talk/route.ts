@@ -11,6 +11,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const shape = z.object({
+  mode: z.enum(["bring", "take"]).optional(),
   projectId: z.string().uuid().nullable(),
   said: z.string().max(4000),
   turns: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(4000) })).max(60),

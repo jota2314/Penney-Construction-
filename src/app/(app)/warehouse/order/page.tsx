@@ -8,7 +8,7 @@ import { canUseTalkToOrder } from "@/lib/materials/access";
 import { loadJobs, loadTracked } from "@/lib/materials/load";
 import { createClient } from "@/lib/supabase/server";
 
-export const metadata: Metadata = { title: "Order Materials | Penney Construction" };
+export const metadata: Metadata = { title: "Send Rick | Penney Construction" };
 
 export default async function TalkToOrderPage({ searchParams }: { searchParams: Promise<{ job?: string; see?: string }> }) {
   const user = await requireAuth();
@@ -19,7 +19,7 @@ export default async function TalkToOrderPage({ searchParams }: { searchParams: 
   ]);
   return (
     <>
-      <Header title="Order Materials" backHref="/warehouse" />
+      <Header title="Send Rick" backHref="/warehouse" />
       <div className="flex-1 overflow-auto px-4 pb-6 pt-1 sm:px-6">
         <OrderHub
           jobs={jobs} orders={orders} start={see === "orders" ? "orders" : "new"} onSend={sendTalkOrder} onApprove={approveRunOrder}

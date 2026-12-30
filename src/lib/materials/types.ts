@@ -34,7 +34,26 @@ export interface DraftItem {
   photoPath: string | null;
   /** Local preview of that photo. Never saved. */
   photoPreview?: string | null;
+  /** Set when Rick picks this up at a job instead of the shop or a store. */
+  pickup?: Pickup | null;
 }
+
+/** Something already on a job that Rick goes and gets. */
+export interface Pickup {
+  /** The job it is at. null = the job on the order. */
+  from: string | null;
+  /** The job it goes to. null = back to the Penney shop. */
+  to: string | null;
+}
+
+/** Where a pickup really starts and ends. Taking it to the job it is already at means the shop. */
+export function pickupEnds(pickup: Pickup, orderJob: string | null): Pickup {
+  const from = pickup.from ?? orderJob;
+  return { from, to: pickup.to === from ? null : pickup.to };
+}
+
+/** "bring" gets material to a job, "take" gets what is already on one. */
+export type TalkMode = "bring" | "take";
 
 export interface Suggestion {
   name: string;
@@ -58,6 +77,7 @@ export interface TalkTurn {
 }
 
 export interface TalkRequest {
+  mode?: TalkMode;
   projectId: string | null;
   turns: TalkTurn[];
   said: string;
@@ -78,11 +98,20 @@ export interface JobOption {
   id: string;
   name: string;
   project_number: string;
+  /** Closed out lately. Nothing gets delivered there, but there may be something to go get. */
+  finished?: boolean;
   /** Next few schedule steps, soonest first. */
   upcoming: { name: string; start: string }[];
 }
 
 export type RunLineStatus = "loaded" | "short" | null;
+
+export interface JobPlace {
+  id: string;
+  name: string;
+  address: string | null;
+  place: Place | null;
+}
 
 export interface RunLine {
   id: string;
@@ -92,7 +121,9 @@ export interface RunLine {
   qty: number;
   unit: string;
   kind: MaterialKind;
-  source: "shop" | "store";
+  source: "shop" | "store" | "job";
+  /** The job it gets picked up at. */
+  from: JobPlace | null;
   store: string | null;
   bin: string | null;
   imageUrl: string | null;
@@ -106,6 +137,8 @@ export interface RunOrder {
   job: string;
   address: string | null;
   place: Place | null;
+  /** Everything on it comes back to the Penney shop. The job is where it is now. */
+  toShop: boolean;
   requestedBy: string;
   neededBy: string | null;
   urgent: boolean;
@@ -121,6 +154,7 @@ export interface TrackedOrder {
   id: string;
   number: string;
   job: string;
+  toShop: boolean;
   requestedBy: string;
   mine: boolean;
   /** Who has to OK it, by first name. */

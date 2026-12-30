@@ -90,7 +90,7 @@ export function MaterialOrderDetail({ order, stockById }: MaterialOrderDetailPro
           />
           <Field
             label="Delivery"
-            value={order.delivery_method === "deliver_to_site" ? "Deliver to site" : "Pickup at warehouse"}
+            value={order.to_shop ? "Pick up at the job, bring to the shop" : order.delivery_method === "deliver_to_site" ? "Deliver to site" : "Pickup at warehouse"}
           />
           <Field label="Placed" value={formatDate(order.created_at, "long")} />
           <Field
@@ -131,7 +131,9 @@ export function MaterialOrderDetail({ order, stockById }: MaterialOrderDetailPro
                         · {stock.quantity_on_hand} in stock
                         {stock.location && ` (${stock.location})`}
                       </span>
-                    ) : line.item_id ? null : (
+                    ) : line.item_id ? null : line.from_project_id ? (
+                      <span className="text-amber-500"> · pick up at {line.from_project_id === order.project_id ? order.projects?.name : "another job"}</span>
+                    ) : (
                       <span className="text-amber-500"> · not in catalog — buy out</span>
                     )}
                     {line.notes && <> · {line.notes}</>}

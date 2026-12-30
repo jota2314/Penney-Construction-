@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Keyboard, MapPin, Mic, Minus, Plus, Send, Volume2, VolumeX, X } from "lucide-react";
+import { Camera, Keyboard, MapPin, Mic, Minus, Plus, Send, Truck, Undo2, Volume2, VolumeX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
@@ -10,14 +10,14 @@ import { compressImage } from "@/lib/image/compress";
 import { createClient } from "@/lib/supabase/client";
 import { STORES } from "@/lib/materials/stores";
 import {
-  splitLine, type DraftItem, type JobOption, type MaterialKind, type OrderDraft, type Suggestion, type TalkReply, type TalkRequest, type TalkTurn,
+  pickupEnds, splitLine, type DraftItem, type JobOption, type MaterialKind, type OrderDraft, type Suggestion, type TalkMode, type TalkReply, type TalkRequest, type TalkTurn,
 } from "@/lib/materials/types";
 import { cn } from "@/lib/utils";
 import { MaterialPicture } from "./material-art";
 import { Road } from "./road";
 import styles from "./talk-to-order.module.css";
 
-type SendResult = { number?: string; waitingOnPm?: boolean; error?: string };
+type SendResult = { number?: string; waitingOnPm?: boolean; alsoWithRick?: boolean; toShop?: boolean; error?: string };
 
 interface TalkToOrderProps {
   jobs: JobOption[];
@@ -34,6 +34,12 @@ const COMMON: { kind: MaterialKind; name: string }[] = [
   { kind: "lumber", name: "Lumber and trim" }, { kind: "sheet", name: "Plywood" }, { kind: "fastener", name: "Screws and nails" },
   { kind: "tube", name: "Caulk and glue" }, { kind: "board", name: "Blueboard" }, { kind: "roll", name: "Tape and rolls" },
   { kind: "bucket", name: "Compound" }, { kind: "safety", name: "Safety" }, { kind: "tool", name: "Tools" },
+];
+/** What gets left on a job and has to come back. */
+const LEFT_ON_JOBS: { kind: MaterialKind; name: string }[] = [
+  { kind: "tool", name: "Ladder" }, { kind: "tool", name: "Tools" }, { kind: "lumber", name: "Leftover lumber" },
+  { kind: "sheet", name: "Leftover plywood" }, { kind: "roll", name: "Plastic sheeting" }, { kind: "tool", name: "Scaffold" },
+  { kind: "tool", name: "Shop vac" }, { kind: "tool", name: "Fence" }, { kind: "other", name: "Miscellaneous pile" },
 ];
 const SAVED = "penney-talk-order";
 /** Quiet for this long after talking means they are done. */
@@ -55,6 +61,7 @@ async function toBase64(blob: Blob): Promise<string> {
 
 export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTrack }: TalkToOrderProps) {
   const [projectId, setProjectId] = useState<string | null>(initialJobId);
+  const [mode, setMode] = useState<TalkMode>("bring");
   const [draft, setDraft] = useState<OrderDraft>(EMPTY);
   const [turns, setTurns] = useState<TalkTurn[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -76,6 +83,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
   const busy = phase !== "idle";
   // Two columns only once there is an order to put beside the conversation.
   const split = draft.items.length > 0;
+  const onlyPickups = split && draft.items.every((i) => i.pickup);
 
   // An order survives a dropped call, a locked phone or a closed app.
   useEffect(() => {
@@ -111,7 +119,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          projectId, said, turns: turns.slice(-12), draft,
+          mode, projectId, said, turns: turns.slice(-12), draft,
           photo: photo && { mediaType: photo.mediaType, data: photo.data, path: photo.path },
         } satisfies TalkRequest),
       });
@@ -139,7 +147,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
       setError((e instanceof Error && e.message && !/fetch|network/i.test(e.message)) ? e.message : "No signal. Your order is saved on this phone, try again.");
       if (said) { setTyped(said); setTyping(true); }
     }
-  }, [draft, mic, muted, projectId, speak, turns]);
+  }, [draft, mic, mode, muted, projectId, speak, turns]);
 
   // They stopped talking: close the mic. Nothing was said at all: close it too.
   const { isListening, transcript, sessionId, stopListening } = mic;
@@ -210,7 +218,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
       setError(result.error);
       return;
     }
-    setSent(result);
+    setSent({ ...result, toShop: draft.items.every((i) => i.pickup && !pickupEnds(i.pickup, projectId).to) });
     setPhase("sent");
     setDraft(EMPTY);
     setTurns([]);
@@ -221,8 +229,9 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
   const prompt = useMemo(() => {
     if (mic.isListening) return mic.transcript || "I'm listening...";
     if (lastReply) return lastReply;
+    if (mode === "take") return job ? `What should Rick pick up at ${job.name}?` : "What should Rick pick up, and at which job?";
     return `${firstName ? `${firstName}, what` : "What"} do you need${job ? "" : ", and for which job"}?`;
-  }, [mic.isListening, mic.transcript, lastReply, firstName, job]);
+  }, [mic.isListening, mic.transcript, lastReply, firstName, job, mode]);
 
   if (phase === "sent" && sent) {
     return (
@@ -231,12 +240,12 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
         <p className="mb-8 mt-3 max-w-md text-pretty text-muted-foreground">
           {sent.waitingOnPm
             ? "It has things to buy, so the project manager OKs it first. Then it goes to Rick."
-            : "We'll tell you when he's on the way."} Order {sent.number}.
+            : "We'll tell you when he's on the way."}{sent.alsoWithRick && " Rick already has the pickup."} {sent.number}.
         </p>
-        <Road step={sent.waitingOnPm ? 1 : 2} />
+        <Road step={sent.waitingOnPm || sent.toShop ? 1 : 2} pickup={sent.toShop} />
         <div className="mt-10 grid gap-3 sm:grid-cols-2">
           <Button size="lg" className="h-14 text-base" onClick={onTrack}>Follow it</Button>
-          <Button size="lg" variant="outline" className="h-14 text-base" onClick={() => { setSent(null); setPhase("idle"); }}>Order something else</Button>
+          <Button size="lg" variant="outline" className="h-14 text-base" onClick={() => { setSent(null); setPhase("idle"); }}>Ask for something else</Button>
         </div>
       </div>
     );
@@ -247,6 +256,16 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
       split ? "lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-12" : "max-w-2xl")}>
       {/* ── The conversation ── */}
       <section className={cn("flex flex-col gap-5", split && "lg:sticky lg:top-0 lg:self-start")}>
+        <div role="group" aria-label="What should Rick do?" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+          {([["bring", "Bring to a job"], ["take", "Pick up from a job"]] as const).map(([value, label]) => (
+            <button
+              key={value} type="button" aria-pressed={mode === value} disabled={busy || isListening} onClick={() => setMode(value)}
+              className={cn("flex h-12 items-center justify-center gap-2 rounded-md px-1 text-sm font-semibold sm:text-base", mode === value ? "bg-background shadow-sm" : "text-muted-foreground")}
+            >
+              {value === "bring" ? <Truck className="h-5 w-5 shrink-0" /> : <Undo2 className="h-5 w-5 shrink-0" />}{label}
+            </button>
+          ))}
+        </div>
         <div className="flex items-center gap-2">
           <label className="sr-only" htmlFor="talk-job">Job</label>
           <select
@@ -254,7 +273,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
             className={cn("h-12 min-w-0 flex-1 rounded-lg border bg-background px-3 text-base font-medium", !projectId && "text-muted-foreground")}
           >
             <option value="">Pick a job, or just say it</option>
-            {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+            {jobs.filter((j) => !j.finished || mode === "take" || j.id === projectId).map((j) => <option key={j.id} value={j.id}>{j.name}{j.finished ? " (finished)" : ""}</option>)}
           </select>
           <Button
             variant="ghost" size="icon" className="h-12 w-12 shrink-0" aria-pressed={muted}
@@ -276,7 +295,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
             className="flex gap-2"
             onSubmit={(e) => { e.preventDefault(); const text = typed.trim(); if (!text || busy) return; setTyped(""); void talk(text, null, false); }}
           >
-            <Input autoFocus aria-label="Type what you need" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="10 sheets of half inch CDX" className="h-16 text-base" />
+            <Input autoFocus aria-label="Type what you need" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={mode === "take" ? "The step ladder in the garage" : "10 sheets of half inch CDX"} className="h-16 text-base" />
             <Button type="submit" className="h-16 px-5 text-base" disabled={busy || !typed.trim()}>Add</Button>
             <Button type="button" variant="outline" className="h-16 w-14 shrink-0" aria-label="Go back to talking" onClick={() => setTyping(false)}><Mic className="h-6 w-6" /></Button>
           </form>
@@ -305,7 +324,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
 
       {/* ── The order ── */}
       <section className="flex flex-col gap-8 pb-4">
-        {!split && !!job?.upcoming.length && (
+        {!split && mode === "bring" && !!job?.upcoming.length && (
           <div>
             <h2 className="mb-1 text-lg font-semibold">Coming up on this job</h2>
             <ul className="divide-y">
@@ -326,8 +345,8 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
         )}
         {!split && (
           <ul className="grid grid-cols-3 gap-x-3 gap-y-5">
-            {COMMON.map((c) => (
-              <li key={c.kind}>
+            {(mode === "take" ? LEFT_ON_JOBS : COMMON).map((c) => (
+              <li key={c.name}>
                 <button type="button" disabled={busy || isListening} onClick={() => { setTyped(`${c.name}: `); setTyping(true); }} className="block w-full text-left disabled:opacity-50">
                   <MaterialPicture kind={c.kind} name={c.name} className="aspect-square w-full" />
                   <span className="mt-1.5 block text-sm font-medium leading-snug">{c.name}</span>
@@ -340,7 +359,7 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
         {split && (
           <>
             <ul className="grid grid-cols-2 gap-x-4 gap-y-7">
-              {draft.items.map((item) => <ItemCard key={item.key} item={item} disabled={busy} onChange={(u) => change(item.key, u)} onRemove={() => remove(item.key)} />)}
+              {draft.items.map((item) => <ItemCard key={item.key} item={item} jobs={jobs} projectId={projectId} disabled={busy} onChange={(u) => change(item.key, u)} onRemove={() => remove(item.key)} />)}
             </ul>
 
             {!!suggestions.length && (
@@ -362,10 +381,10 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
 
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-2 gap-3">
-                <label className="grid gap-1 text-sm text-muted-foreground">Needed by
+                <label className="grid gap-1 text-sm text-muted-foreground">{onlyPickups ? "Get it by" : "Needed by"}
                   <Input type="date" value={draft.neededBy ?? ""} onChange={(e) => setDraft((d) => ({ ...d, neededBy: e.target.value || null }))} className="h-12 text-base text-foreground" />
                 </label>
-                <label className="grid gap-1 text-sm text-muted-foreground">Leave it
+                <label className="grid gap-1 text-sm text-muted-foreground">{onlyPickups ? "Where on the job" : "Leave it"}
                   <span className="relative"><MapPin className="absolute left-3 top-4 h-4 w-4" />
                     <Input value={draft.dropOff ?? ""} maxLength={200} placeholder="Garage" onChange={(e) => setDraft((d) => ({ ...d, dropOff: e.target.value || null }))} className="h-12 pl-9 text-base text-foreground" />
                   </span>
@@ -387,10 +406,11 @@ export function TalkToOrder({ jobs, initialJobId = null, firstName, onSend, onTr
   );
 }
 
-function ItemCard({ item, disabled, onChange, onRemove }: {
-  item: DraftItem; disabled: boolean; onChange: (update: Partial<DraftItem>) => void; onRemove: () => void;
+function ItemCard({ item, jobs, projectId, disabled, onChange, onRemove }: {
+  item: DraftItem; jobs: JobOption[]; projectId: string | null; disabled: boolean; onChange: (update: Partial<DraftItem>) => void; onRemove: () => void;
 }) {
-  const { shop, buy } = splitLine(item.qty, item.inShop);
+  const { shop, buy } = item.pickup ? { shop: 0, buy: 0 } : splitLine(item.qty, item.inShop);
+  const ends = item.pickup ? pickupEnds(item.pickup, projectId) : null;
   const known = STORES.some((s) => s.name === item.store);
   return (
     <li className="flex min-w-0 flex-col">
@@ -406,6 +426,18 @@ function ItemCard({ item, disabled, onChange, onRemove }: {
           <span className="min-w-0 text-center text-lg font-semibold leading-none tabular-nums">{item.qty}{item.unit !== "each" && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{item.unit}</span>}</span>
           <button type="button" className="flex h-11 w-11 items-center justify-center disabled:opacity-30" disabled={disabled} aria-label={`More ${item.name}`} onClick={() => onChange({ qty: item.qty + 1 })}><Plus className="h-4 w-4" /></button>
         </div>
+        {ends && (
+          <>
+            <select aria-label={`Where ${item.name} is now`} value={ends.from ?? ""} disabled={disabled} onChange={(e) => onChange({ pickup: { from: e.target.value || null, to: item.pickup!.to } })} className="h-11 w-full min-w-0 truncate bg-background text-sm font-medium">
+              <option value="">Pick up at which job?</option>
+              {jobs.map((j) => <option key={j.id} value={j.id}>From {j.name}</option>)}
+            </select>
+            <select aria-label={`Where ${item.name} goes`} value={ends.to ?? ""} disabled={disabled} onChange={(e) => onChange({ pickup: { from: item.pickup!.from ?? projectId, to: e.target.value || null } })} className="h-11 w-full min-w-0 truncate bg-background text-sm text-muted-foreground">
+              <option value="">To the shop</option>
+              {jobs.filter((j) => !j.finished && j.id !== ends.from).map((j) => <option key={j.id} value={j.id}>To {j.name}</option>)}
+            </select>
+          </>
+        )}
         {shop > 0 && <p className="flex min-h-11 items-center text-sm font-medium text-emerald-700 dark:text-emerald-400">{buy > 0 ? `${shop} in the shop, buy ${buy}` : "In the shop"}</p>}
         {buy > 0 && (
           <select aria-label={`Store for ${item.name}`} value={item.store ?? ""} disabled={disabled} onChange={(e) => onChange({ store: e.target.value || null })} className="h-11 w-full min-w-0 truncate bg-background text-sm text-muted-foreground">

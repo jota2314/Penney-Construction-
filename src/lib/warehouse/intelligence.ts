@@ -39,7 +39,7 @@ export function buildWarehouseInsights(snapshot: WarehouseSnapshot) {
   const actions: WarehouseAction[] = [];
   for (const order of orders) {
     const late = !!order.needed_by && order.needed_by.slice(0, 10) < today;
-    const unverified = order.material_order_items.filter(l => !l.item_id || !items.some(i => i.id === l.item_id && i.unit.toLowerCase() === l.unit.toLowerCase()));
+    const unverified = order.material_order_items.filter(l => !l.from_project_id).filter(l => !l.item_id || !items.some(i => i.id === l.item_id && i.unit.toLowerCase() === l.unit.toLowerCase()));
     const remaining = order.status === "ready" ? order.material_order_items.filter(l => Number(l.quantity_fulfilled) < Number(l.quantity)).length : 0;
     actions.push({
       id: `order:${order.id}`, priority: late || order.priority === "urgent" ? "urgent" : "review",

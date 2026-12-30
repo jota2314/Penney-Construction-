@@ -10,13 +10,14 @@ export interface ExtraStop { id: string; title: string; address: string; place: 
 
 export interface Stop {
   key: string;
-  kind: "shop" | "store" | "job" | "extra";
+  /** take = pick up at a job. back = drop at our own shop. */
+  kind: "shop" | "store" | "take" | "job" | "back" | "extra";
   title: string;
   address: string | null;
   place: Place | null;
-  /** What gets loaded here (shop, store). */
+  /** What gets loaded here (shop, store, take). */
   lines: RunLine[];
-  /** What gets dropped here (job). */
+  /** What gets dropped here (job, back). */
   orders: RunOrder[];
   /** Keys of the pickups that have to come first. */
   after: string[];
@@ -33,7 +34,7 @@ export interface PlannedStop extends Stop {
   tooEarly: boolean;
 }
 
-const WAIT = { shop: 15, store: 20, job: 10, extra: 10 } as const;
+const WAIT = { shop: 15, store: 20, take: 10, job: 10, back: 10, extra: 10 } as const;
 const MAX_EXACT = 11;
 
 export function miles(a: Place, b: Place): number {
@@ -55,7 +56,7 @@ export function isForToday(order: RunOrder, tomorrow: string): boolean {
   return order.urgent || order.status === "ready" || !order.neededBy || order.neededBy <= tomorrow;
 }
 
-const pickupKey = (line: RunLine) => (line.source === "shop" ? "shop" : `store:${line.store ?? ""}`);
+const pickupKey = (line: RunLine) => (line.from ? `take:${line.from.id}` : line.source === "shop" ? "shop" : `store:${line.store ?? ""}`);
 
 export function buildStops(orders: RunOrder[], extras: ExtraStop[] = []): Stop[] {
   const stops = new Map<string, Stop>();
@@ -66,15 +67,18 @@ export function buildStops(orders: RunOrder[], extras: ExtraStop[] = []): Stop[]
       if (!stops.has(key)) {
         stops.set(key, {
           ...blank, key, kind: key === "shop" ? "shop" : "store", lines: [],
-          title: key === "shop" ? "Penney shop" : line.store ?? "Pick a store",
-          place: key === "shop" ? SHOP : null, address: key === "shop" ? SHOP.address : null,
+          ...(line.from ? { kind: "take" as const } : {}),
+          title: line.from ? line.from.name : key === "shop" ? "Penney shop" : line.store ?? "Pick a store",
+          place: line.from ? line.from.place : key === "shop" ? SHOP : null,
+          address: line.from ? line.from.address : key === "shop" ? SHOP.address : null,
         });
       }
       stops.get(key)!.lines.push(line);
     }
   }
   for (const order of orders) {
-    const key = `job:${order.projectId ?? order.id}`;
+    const key = order.toShop ? "back" : `job:${order.projectId ?? order.id}`;
+    if (order.toShop && !stops.has(key)) stops.set(key, { ...blank, key, kind: "back", title: "Back to the shop", address: SHOP.address, place: SHOP, orders: [], after: [] });
     if (!stops.has(key)) stops.set(key, { ...blank, key, kind: "job", title: order.job, address: order.address, place: order.place, orders: [], after: [] });
     const stop = stops.get(key)!;
     stop.orders.push(order);
@@ -83,7 +87,7 @@ export function buildStops(orders: RunOrder[], extras: ExtraStop[] = []): Stop[]
   }
   for (const x of extras) stops.set(`extra:${x.id}`, { ...blank, key: `extra:${x.id}`, kind: "extra", title: x.title, address: x.address, place: x.place });
   for (const stop of stops.values()) {
-    if (stop.kind === "shop" || stop.kind === "store") stop.done = stop.lines.every((l) => l.status);
+    if (stop.kind === "shop" || stop.kind === "store" || stop.kind === "take") stop.done = stop.lines.every((l) => l.status);
     stop.lines.sort((a, b) => (a.bin ?? "~").localeCompare(b.bin ?? "~", undefined, { numeric: true }));
   }
   return [...stops.values()];
@@ -160,8 +164,8 @@ export function planRoute(all: Stop[], options: { from?: Place; manual?: string[
   const known = placed.filter((s) => s.place);
   const lost = placed.filter((s) => !s.place);
   // A store we cannot place still comes before the jobs that wait on it.
-  const lostPickups = lost.filter((s) => s.kind === "store");
-  let order = [...lostPickups, ...(known.length ? bestOrder(known, from) : []), ...lost.filter((s) => s.kind !== "store")];
+  const lostPickups = lost.filter((s) => s.kind === "store" || s.kind === "take");
+  let order = [...lostPickups, ...(known.length ? bestOrder(known, from) : []), ...lost.filter((s) => !lostPickups.includes(s))];
   if (options.manual?.length) {
     const rank = new Map(options.manual.map((k, i) => [k, i]));
     const auto = new Map(order.map((s, i) => [s.key, i]));

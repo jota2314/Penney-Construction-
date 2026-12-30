@@ -20,13 +20,13 @@ async function viewer(): Promise<OrderActor | null> {
 
 export async function sendTalkOrder(input: {
   projectId: string; said: string; draft: OrderDraft;
-}): Promise<{ number?: string; waitingOnPm?: boolean; error?: string }> {
+}): Promise<{ number?: string; waitingOnPm?: boolean; alsoWithRick?: boolean; error?: string }> {
   const me = await viewer();
   if (!me) return { error: "Sign in again to send this order." };
   const parsed = orderShape.safeParse(input);
   if (!parsed.success) return { error: "Something on the order is missing. Check the job and the quantities." };
-  const { number, waitingOnPm, error } = await saveOrder(me, parsed.data);
-  return error ? { error } : { number, waitingOnPm };
+  const { number, waitingOnPm, alsoWithRick, error } = await saveOrder(me, parsed.data);
+  return error ? { error } : { number, waitingOnPm, alsoWithRick };
 }
 
 export async function markRunLine(lineId: string, status: RunLineStatus): Promise<{ error?: string }> {

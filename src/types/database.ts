@@ -1215,6 +1215,8 @@ export interface MaterialOrder {
   delivery_method: MaterialOrderDeliveryMethod;
   needed_by: string | null;
   notes: string | null;
+  /** Everything on it comes back to the shop; the project is where it is now. */
+  to_shop?: boolean;
   requested_by: string | null;
   requested_by_name: string | null;
   approved_by: string | null;
@@ -1235,6 +1237,8 @@ export interface MaterialOrderItem {
   unit: string;
   quantity_fulfilled: number;
   notes: string | null;
+  /** Picked up at this job, not at the shop or a store. */
+  from_project_id?: string | null;
   created_at: string;
 }
 

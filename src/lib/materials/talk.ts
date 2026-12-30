@@ -31,6 +31,9 @@ const replyShape = z.object({
     store: z.string().max(80).nullish(),
     note: z.string().trim().max(300).nullish(),
     from_photo: z.boolean().nullish(),
+    pickup: z.boolean().nullish(),
+    from_job_no: z.string().max(40).nullish(),
+    to_job_no: z.string().max(40).nullish(),
   })).max(60),
   needed_by: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
   urgent: z.boolean(),
@@ -60,7 +63,7 @@ const ORDER_SCHEMA = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["key", "catalog_no", "name", "detail", "qty", "unit", "kind", "store", "note", "from_photo"],
+          required: ["key", "catalog_no", "name", "detail", "qty", "unit", "kind", "store", "note", "from_photo", "pickup", "from_job_no", "to_job_no"],
           properties: {
             key: { type: "string", description: "Keep the same key for an item already on the order. New short slug for a new one." },
             catalog_no: nullable("integer", { description: "The shop catalog number, only if it is truly the same thing in the same size." }),
@@ -68,6 +71,9 @@ const ORDER_SCHEMA = {
             store: nullable("string", { description: "Exact store name from the list, or null when unsure." }),
             note: nullable("string", { description: "Only something Rick must know." }),
             from_photo: { type: "boolean", description: "True if this item is what the photo in this turn shows." },
+            pickup: { type: "boolean", description: "True when it is already on a job and Rick goes there to get it. False when it comes from the shop or a store." },
+            from_job_no: nullable("string", { description: "Pickup only: job number it is at now. null = the job on this order." }),
+            to_job_no: nullable("string", { description: "Pickup only: job number it goes to. null = back to the Penney shop." }),
           },
         },
       },
@@ -98,9 +104,18 @@ How to talk
 - Do not ask which job. The screen handles that.
 - Never read a price or guess one. You do not place or pay for orders, you send the list to Rick.
 
+Two kinds of runs
+- Most items are brought TO the job. But Rick also goes to a job and gets things that are already there: a ladder, tools, leftover lumber, plastic, trash. "Take away", "pick up from", "get out of", "bring back to the shop", "grab the ladder at" all mean a pickup. Set pickup true on those items.
+- Direction matters most. "I need a ladder taken away from Pedersen" is a pickup at Pedersen, never a delivery to Pedersen.
+- A pickup goes back to the Penney shop unless they name another job. If they do not say where, use the shop and say so: "I'll have Rick bring it back to the shop."
+- If they are taking things from a job, job_no is that job. If they move things from one job to another, from_job_no is where it is, to_job_no is where it goes, and job_no is where it goes.
+- RUN TYPE tells you which button they tapped. "take" means new items are pickups unless they clearly say otherwise. What they say beats the button.
+- For a pickup, store is null. Do not ask thickness or brand, only what Rick needs to find it and load it: what it is, how many, and where on the job it is. A mixed pile is one item, like "Miscellaneous leftover material", and ask for a photo of it.
+- One order can have both kinds. Never suggest extras to buy for a pickup.
+
 How to build the order
 - "items" is always the FULL order after this turn. Keep everything already on it unless they change or remove it.
-- Speech-to-text gets trade words wrong. Fix them from context ("two by tens", "blue board", "romex", "sheet rock"). Penney uses blueboard with plaster, and GoBoard for wet walls. If someone says those, keep them. GoBoard takes its own screws, washers and sealant, never cement board products. Blueboard gets plaster, mesh tape and blueboard screws, so never suggest joint compound with it.
+- Speech-to-text gets trade words wrong. Fix them from context ("two by tens", "blue board", "romex", "sheet rock"). Job names get misheard too ("Peterson" is Pedersen): match the closest job on the list. Penney uses blueboard with plaster, and GoBoard for wet walls. If someone says those, keep them. GoBoard takes its own screws, washers and sealant, never cement board products. Blueboard gets plaster, mesh tape and blueboard screws, so never suggest joint compound with it.
 - Use a shop catalog number only for the same product in the same size. A near match is not a match. "Assorted", "offcuts" and "loose" catalog lines are leftovers, so do not use them to fill a real order.
 - When you use a catalog number, use the catalog's unit.
 - store: use the store they name. Otherwise use the catalog's vendor if it is on the store list, then the store that normally sells it. If it is not clear, null.
@@ -129,21 +144,24 @@ export async function takeOrder(input: {
 
   const records = [
     `STORES\n${STORES.map((s) => `${s.name}: ${s.sells}`).join("\n")}`,
-    `JOBS\n${jobs.map((j) => `${j.project_number} | ${j.name}`).join("\n")}`,
+    `JOBS\n${jobs.map((j) => `${j.project_number} | ${j.name}${j.finished ? " | finished, pickups only" : ""}`).join("\n")}`,
     `SHOP CATALOG (number | name | category | on the shelf | vendor)\n${rows
       .map((r, i) => `${i + 1} | ${r.name} | ${r.category} | ${r.quantity_on_hand} ${r.unit} | ${r.vendor ?? "-"}`)
       .join("\n")}`,
   ].join("\n\n");
 
+  const jobNo = (id?: string | null) => jobs.find((j) => j.id === id)?.project_number ?? null;
   const order = {
     items: request.draft.items.map((i) => ({
       key: i.key, catalog_no: i.itemId ? numberById.get(i.itemId) ?? null : null, name: i.name,
       detail: i.detail, qty: i.qty, unit: i.unit, kind: i.kind, store: i.store, note: i.note,
+      pickup: !!i.pickup, from_job_no: jobNo(i.pickup?.from), to_job_no: jobNo(i.pickup?.to),
     })),
     needed_by: request.draft.neededBy, urgent: request.draft.urgent, drop_off: request.draft.dropOff,
   };
   const context = [
     `NOW: ${nowStamp()}`,
+    `RUN TYPE: ${request.mode ?? "bring"}`,
     `JOB: ${job ? `${job.project_number} ${job.name}` : "not picked yet"}`,
     `COMING UP ON THIS JOB: ${job?.upcoming.length ? job.upcoming.map((u) => `${u.start} ${u.name}`).join("; ") : "nothing on the schedule"}`,
     `ORDER SO FAR: ${JSON.stringify(order)}`,
@@ -209,6 +227,7 @@ export function toReply(
 ): TalkReply {
   const before = new Map(request.draft.items.map((i) => [i.key, i]));
   const storeNames = new Map(STORES.map((s) => [s.name.toLowerCase(), s.name]));
+  const jobId = (no?: string | null) => jobs.find((j) => j.project_number === no)?.id ?? null;
   const seen = new Set<string>();
   const items: DraftItem[] = parsed.items.map((line) => {
     let key = line.key;
@@ -225,8 +244,9 @@ export function toReply(
       qty: line.qty,
       unit: row?.unit ?? line.unit,
       kind: toKind(line.kind),
-      inShop: row ? Math.max(0, Number(row.quantity_on_hand)) : 0,
-      store: line.store ? storeNames.get(line.store.toLowerCase()) ?? line.store : null,
+      pickup: line.pickup ? { from: jobId(line.from_job_no), to: jobId(line.to_job_no) } : null,
+      inShop: row && !line.pickup ? Math.max(0, Number(row.quantity_on_hand)) : 0,
+      store: line.store && !line.pickup ? storeNames.get(line.store.toLowerCase()) ?? line.store : null,
       note: line.note || null,
       thumbUrl: row ? thumbs[row.id] ?? null : null,
       photoPath: fromPhoto ? request.photo!.path : prior?.photoPath ?? null,
@@ -237,6 +257,7 @@ export function toReply(
     readyToSend: parsed.ready_to_send && items.length > 0,
     draft: { items, neededBy: parsed.needed_by ?? null, urgent: parsed.urgent, dropOff: parsed.drop_off || null },
     suggestions: parsed.suggestions.slice(0, 3).map((s) => ({ ...s, detail: s.detail ?? "", kind: toKind(s.kind) })),
-    projectId: jobs.find((j) => j.project_number === parsed.job_no)?.id ?? null,
+    // A pickup names its own job even when they did not pick one on the screen.
+    projectId: jobId(parsed.job_no) ?? (request.projectId ? null : items.find((i) => i.pickup?.from)?.pickup?.from ?? null),
   };
 }

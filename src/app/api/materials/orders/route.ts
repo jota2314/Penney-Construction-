@@ -71,6 +71,11 @@ export async function POST(request: NextRequest) {
     return error ? refuse(error, 409) : NextResponse.json({ delivered: true });
   }
 
+  const pickupJobs = [...new Set(input.order.draft.items.flatMap((i) => [i.pickup?.from, i.pickup?.to]).filter((v): v is string => !!v))];
+  if (pickupJobs.length) {
+    const { data: found } = await me.db.from("projects").select("id").in("id", pickupJobs);
+    if (found?.length !== pickupJobs.length) return refuse("One of the pickup jobs does not exist.", 404);
+  }
   const { data: job } = await me.db.from("projects").select("name").eq("id", input.order.projectId).maybeSingle();
   if (!job) return refuse("No job with that id.", 404);
   const itemIds = [...new Set(input.order.draft.items.map((i) => i.itemId).filter((v): v is string => !!v))];
@@ -91,15 +96,16 @@ export async function POST(request: NextRequest) {
     return error ? refuse(error, 500) : NextResponse.json({ ...saved, job: job.name });
   }
   const plan = await planOrder(me, input.order);
-  if (!plan.lines) return refuse(plan.error, 500);
+  if (!plan.orders) return refuse(plan.error, 500);
   return NextResponse.json({
     job: job.name,
-    waitingOnPm: plan.waitingOnPm,
-    lines: plan.lines.map((l) => ({
+    waitingOnPm: plan.orders.some((o) => o.waitingOnPm),
+    lines: plan.orders.flatMap((o) => o.lines.map((l) => ({
       item: l.item_name, quantity: l.quantity, unit: l.unit,
-      from: l.item_id ? "Penney shop" : l.store_name ?? "Rick picks the store",
+      from: l.from_project_id ? "Picked up at a job" : l.item_id ? "Penney shop" : l.store_name ?? "Rick picks the store",
+      ...(o.toShop ? { goes_to: "Penney shop" } : {}),
       picture: l.photo_path ? "photo" : l.kind, ...(l.notes ? { note: l.notes } : {}),
-    })),
+    }))),
     stores: STORES.map(({ name, sells }) => ({ name, sells })),
   });
 }

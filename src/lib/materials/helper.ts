@@ -186,7 +186,7 @@ export async function askHelper(db: SupabaseClient, input: { question: string | 
     `JOBS\n${jobs.map((j) => `${j.project_number} | ${j.name}`).join("\n")}`,
     `ON THE SHELF (number | name | how many)\n${rows.map((r, i) => ({ r, i })).filter(({ r }) => Number(r.quantity_on_hand) > 0).map(({ r, i }) => `${i + 1} | ${r.name} | ${r.quantity_on_hand} ${r.unit}`).join("\n")}`,
     `SCHEDULE, NEXT TWO WEEKS (date | job | step | latest note)\n${work.map((s) => `${s.start_date} | ${number.get(s.project_id)} | ${s.name} | ${(s.notes ?? "").replace(/\s+/g, " ").replace(/\$[\d,.]+/g, "").slice(0, /^week of/i.test(s.name) ? 1200 : 260)}`).join("\n") || "nothing"}`,
-    `OPEN ORDERS\n${orders.map((o) => `${o.number} | ${o.job} | ${o.status} | needed ${o.neededBy ?? "not said"} | ${o.lines.map((l) => `${l.qty} ${l.unit} ${l.name}`).join("; ")}`).join("\n") || "none"}`,
+    `OPEN ORDERS\n${orders.map((o) => `${o.number} | ${o.toShop ? `PICKUP, comes from ${o.job} back to the shop` : o.job} | ${o.status} | needed ${o.neededBy ?? "not said"} | ${o.lines.map((l) => `${l.qty} ${l.unit} ${l.name}`).join("; ")}`).join("\n") || "none"}`,
     `BOUGHT IN THE LAST THREE WEEKS (date | store | job | what)\n${(bought.data ?? []).filter((b) => number.has(b.project_id)).map((b) => `${b.invoice_date} | ${b.vendor_name} | ${number.get(b.project_id)} | ${(b.description ?? "").replace(/\s+/g, " ").slice(0, 170)}`).join("\n") || "nothing"}`,
   ].join("\n\n");
 

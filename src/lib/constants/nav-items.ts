@@ -62,7 +62,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { title: "Job Board", url: "/board", icon: Table2 },
       { title: "Meetings", url: "/meetings", icon: Mic },
       { title: "Walkthroughs", url: "/walkthroughs", icon: ClipboardCheck },
-      { title: "Order Materials", url: "/warehouse/order", icon: Mic },
+      { title: "Send Rick", url: "/warehouse/order", icon: Mic },
       { title: "Rick's Run", url: "/warehouse/run", icon: Truck },
       { title: "Warehouse", url: "/warehouse", icon: Warehouse },
     ],
