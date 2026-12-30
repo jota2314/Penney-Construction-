@@ -2,6 +2,7 @@ import { sendEmailWithAccessToken, sendLargeEmailWithAccessToken } from "@/lib/g
 import { sendPushToUser } from "@/lib/push/send";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fieldVisibleFiles } from "@/lib/crew/crew-visibility";
+import { dropMoneySentences, loadPmJobDetails, maskAmounts, type PmJobDetails } from "@/lib/notifications/pm-job-details";
 import { getServerGmailAccessToken } from "@/lib/notifications/tagged-mentions";
 import {
   TEST_MODE_RECIPIENT_EMAILS,
@@ -131,6 +132,8 @@ export type PmAssignmentNotifyResult = {
   emailed: boolean;
   /** Why nothing was sent (no email on file, no Gmail token, …). */
   error?: string;
+  /** Dry run only: exactly what would have gone out. */
+  preview?: { to: string; subject: string; body: string; attached: string[] };
 };
 
 /** Format a plain YYYY-MM-DD date column without timezone drift. */
@@ -151,8 +154,8 @@ function titleCase(value: string): string {
 
 /**
  * Email (and push) a project manager the moment a job is assigned to them,
- * explaining the job: where it is, who the client is, the scope, and what is
- * coming up on the schedule. Best-effort: never throws — a notification
+ * with everything on file: where it is, who the client is, the schedule, permit,
+ * subs, change orders, selections and full scope. Best-effort: never throws — a notification
  * failure must never undo or block the assignment itself.
  *
  * Dollar amounts are left out on purpose: project managers do not see job
@@ -162,19 +165,18 @@ export async function notifyProjectManagerAssigned(opts: {
   projectId: string;
   pmProfileId: string;
   actorId: string;
+  /** Build the email and return it without sending or logging anything. */
+  dryRun?: boolean;
 }): Promise<PmAssignmentNotifyResult> {
   const result: PmAssignmentNotifyResult = { emailed: false };
 
   try {
-    // Assigning a job to yourself needs no email.
-    if (opts.pmProfileId === opts.actorId) return result;
-
     const admin = createAdminClient();
 
     const { data: project } = await admin
       .from("projects")
       .select(
-        "id, name, project_number, project_type, status, address, city, state, zip, description, scope_of_work, required_trades, next_action, estimated_start_date, estimated_end_date, customer_id, assigned_estimator",
+        "id, name, project_number, project_type, status, address, city, state, zip, description, scope_of_work, required_trades, next_action, estimated_start_date, estimated_end_date, customer_id, assigned_estimator, contract_estimate_id",
       )
       .eq("id", opts.projectId)
       .maybeSingle();
@@ -225,10 +227,14 @@ export async function notifyProjectManagerAssigned(opts: {
     const actorName = actor?.full_name || "The office";
     const greeting = pm.full_name?.split(" ")[0] || "there";
 
+    // Taking a job yourself still gets you the full rundown.
+    const selfAssigned = opts.pmProfileId === opts.actorId;
     const lines: string[] = [
       `Hi ${greeting},`,
       "",
-      `${actorName} assigned you as project manager on this job:`,
+      selfAssigned
+        ? "You are now the project manager on this job:"
+        : `${actorName} assigned you as project manager on this job:`,
       "",
       `Job: ${jobLabel}`,
     ];
@@ -241,8 +247,22 @@ export async function notifyProjectManagerAssigned(opts: {
     }
     if (estimator?.full_name) lines.push(`Estimator: ${estimator.full_name}`);
 
-    if (project.description) lines.push("", "About the job:", project.description);
-    if (project.scope_of_work) lines.push("", "Scope of work:", project.scope_of_work);
+    if (project.description) lines.push("", "About the job:", maskAmounts(project.description));
+
+    let details: PmJobDetails = { facts: [], scope: [] };
+    try {
+      details = await loadPmJobDetails(admin, project.id, project.contract_estimate_id);
+    } catch (err) {
+      console.error("[pm-assignment-notify] Could not load job details", {
+        projectId: project.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    // The line-by-line scope is the current one; the project's own scope field
+    // is often an early draft, so it only stands in when there are no lines.
+    if (project.scope_of_work && !details.scope.length) {
+      lines.push("", "Scope of work:", maskAmounts(project.scope_of_work));
+    }
 
     const trades = (project.required_trades ?? []).filter(Boolean);
     if (trades.length) lines.push("", `Trades: ${trades.map(titleCase).join(", ")}`);
@@ -269,7 +289,9 @@ export async function notifyProjectManagerAssigned(opts: {
       lines.push("", "Schedule: no dates set yet.");
     }
 
-    if (project.next_action) lines.push("", `Next step: ${project.next_action}`);
+    const nextStep = dropMoneySentences(project.next_action ?? "");
+    if (nextStep) lines.push("", `Next step: ${nextStep}`);
+    lines.push(...details.facts);
 
     // Documents ride along as attachments. A storage hiccup must not stop the
     // email itself, so a failure here just sends it without them.
@@ -297,16 +319,23 @@ export async function notifyProjectManagerAssigned(opts: {
       }
       out.push(
         "",
-        "Open the job in the app for the full scope, schedule, files and photos:",
+        "Open the job in the app:",
         `${APP_URL}/projects/${project.id}`,
-        "",
-        `Questions? Reply to this email or call ${actor?.full_name?.split(" ")[0] || "the office"}.`,
+        ...(selfAssigned
+          ? []
+          : ["", `Questions? Reply to this email or call ${actor?.full_name?.split(" ")[0] || "the office"}.`]),
+        ...details.scope,
       );
       return out.join("\n");
     };
 
     const subject = `New job assigned to you: ${project.name}`;
     const attachedNames = attachments.map((a) => a.filename);
+
+    if (opts.dryRun) {
+      result.preview = { to: pm.email, subject, body: buildBody(attachedNames, leftOut), attached: attachedNames };
+      return result;
+    }
 
     // --- Send ---------------------------------------------------------------
     // Test mode: the email goes to the tester alone, marked, with no push.
