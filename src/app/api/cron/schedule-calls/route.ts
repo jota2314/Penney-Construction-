@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { lookAndCall } from "@/lib/calls/look";
+import { answerOurNumber, phoneMissing } from "@/lib/calls/twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const maxDuration = 300;
@@ -8,6 +9,9 @@ export const maxDuration = 300;
 export async function GET(request: Request) {
   if (!process.env.CRON_SECRET || request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!phoneMissing().length) {
+    await answerOurNumber().then((s) => console.log("[calls] answering our number:", s), (e) => console.error("[calls] number check failed", e instanceof Error ? e.message : "unknown"));
   }
   try {
     const r = await lookAndCall(createAdminClient());

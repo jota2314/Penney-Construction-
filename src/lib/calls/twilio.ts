@@ -4,7 +4,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 /** The company line the agent calls from. */
 const FROM = "+19786985317";
 export const LINE_PATH = "/api/schedule-calls/line";
-const lineUrl = () => `${(process.env.APP_BASE_URL ?? "https://www.penneyconstruction.build").replace(/\/$/, "").replace(/^http/, "ws")}${LINE_PATH}`;
+const appUrl = () => (process.env.APP_BASE_URL ?? "https://www.penneyconstruction.build").replace(/\/$/, "");
+const lineUrl = () => `${appUrl().replace(/^http/, "ws")}${LINE_PATH}`;
+const inboundUrl = () => `${appUrl()}/api/schedule-calls/inbound`;
 const RING = 25;
 /** Vercel closes a connection at 300 seconds, so Twilio ends the call a little before that. */
 export const TALK_SECONDS = 285;
@@ -36,8 +38,17 @@ export function signedByTwilio(signature: string | null): boolean {
   return [url, url.replace(/^ws/, "http")].some((u) => same(signature, createHmac("sha1", k.token).update(u).digest("base64")));
 }
 
+/** The same check for a form Twilio posts: the address and every field in it. */
+export function signedForm(signature: string | null, form: URLSearchParams): boolean {
+  const k = keys();
+  if (!k || !signature) return false;
+  const fields = [...form.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([n, v]) => n + v).join("");
+  return same(signature, createHmac("sha1", k.token).update(inboundUrl() + fields).digest("base64"));
+}
+
 const xml = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-function callXml(callId: string, hints: string[]): string {
+export const sayXml = (words: string) => `<Response><Say>${xml(words)}</Say><Hangup/></Response>`;
+export function callXml(callId: string, hints: string[]): string {
   const attrs = Object.entries({
     url: lineUrl(), language: "en-US", ttsProvider: "ElevenLabs",
     // Version 4 with a low steadiness number: more life and up and down in the voice.
@@ -57,7 +68,7 @@ async function api(path: string, body?: URLSearchParams) {
     method: body ? "POST" : "GET", body, signal: AbortSignal.timeout(10_000), cache: "no-store",
     headers: { authorization: `Basic ${Buffer.from(`${k.sid}:${k.token}`).toString("base64")}` },
   });
-  const data = (await r.json().catch(() => ({}))) as { sid?: string; status?: string; code?: number };
+  const data = (await r.json().catch(() => ({}))) as { sid?: string; status?: string; code?: number; incoming_phone_numbers?: { sid: string; voice_url: string | null; voice_application_sid: string | null; trunk_sid: string | null }[] };
   if (!r.ok) throw new Error(`Twilio said no (code ${Number(data.code) || r.status})`);
   return data;
 }
@@ -70,3 +81,17 @@ export async function placeCall(to: string, callId: string, hints: string[]): Pr
   return data.sid;
 }
 export const callStatus = async (sid: string) => (await api(`Calls/${encodeURIComponent(sid)}.json`)).status ?? "";
+
+/**
+ * Point the company number at the agent, so he picks up when people call it.
+ * Only when it points nowhere or at Twilio's demo: a setup somebody made stays.
+ */
+export async function answerOurNumber(): Promise<"on" | "turned on" | "used by something else"> {
+  const list = await api(`IncomingPhoneNumbers.json?PhoneNumber=${encodeURIComponent(FROM)}`);
+  const n = list.incoming_phone_numbers?.[0];
+  if (!n) throw new Error("Our number is not on this Twilio account");
+  if (n.voice_url === inboundUrl()) return "on";
+  if (n.voice_application_sid || n.trunk_sid || (n.voice_url && !/^https:\/\/demo\.twilio\.com\//.test(n.voice_url))) return "used by something else";
+  await api(`IncomingPhoneNumbers/${n.sid}.json`, new URLSearchParams({ VoiceUrl: inboundUrl(), VoiceMethod: "POST" }));
+  return "turned on";
+}

@@ -4,7 +4,7 @@ import { getAnthropicClient, logAiUsage } from "@/lib/ai/claude";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
-import { opening, TALKER, TOOLS } from "./talk";
+import { opening, openingIn, TALKER, TOOLS } from "./talk";
 import { TALK_SECONDS } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -17,7 +17,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
     .eq("id", callId).eq("status", "calling").select("*").maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
-  const row = data as unknown as CallRow;
+  const row = data as unknown as CallRow, calledIn = row.slot.startsWith("in-");
   const client = await getAnthropicClient(admin);
   const used = { input: 0, output: 0, write: 0, read: 0 };
   let failedOnce = false;
@@ -54,7 +54,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   };
   const line = startLine({
     ws, items: row.items, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
-    hello: opening(row.person_name.split(/\s+/)[0], row.work_date),
+    calledIn, hello: calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : row.person_name.split(/\s+/)[0]) : opening(row.person_name.split(/\s+/)[0], row.work_date),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });
   const saved = line.finished.then(async (r) => {

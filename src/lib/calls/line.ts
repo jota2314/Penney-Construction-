@@ -13,11 +13,11 @@ export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"
 const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120;
 
 export function startLine(o: {
-  ws: Socket; items: CallItem[]; hello: string; name?: string; model: Model; maxMs?: number;
+  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; maxMs?: number;
   save?: (r: { notes: CallNote[]; turns: Turn[] }) => void; silence?: number; perChar?: number;
 }) {
   const { ws, items, model } = o, perChar = o.perChar ?? PER_CHAR, silence = o.silence ?? SILENCE;
-  const messages: Message[] = [{ role: "user", content: "(They picked up. You already said the opening line below.)" }];
+  const messages: Message[] = [{ role: "user", content: `(${o.calledIn ? "They called you and you answered" : "They picked up"}. You already said the opening line below.)` }];
   const turns: Turn[] = [], trouble: string[] = [], waits: number[] = [];
   let notes: CallNote[] = [], outcome: LineResult["outcome"] | null = null, closed = false, ending = false;
   let results: Record<string, unknown>[] = [], cutOff = "";
@@ -26,7 +26,7 @@ export function startLine(o: {
   let ahead: { heard: string; around: string; content: Message["content"]; control: AbortController; words: string[]; sink: ((t: string) => void) | null; blocks: Promise<Block[]> } | null = null;
   let guessTimer: ReturnType<typeof setTimeout> | undefined;
   /** A phone answered for them, no person yet. Their echo, once heard, means nothing cuts in any more. */
-  let screened = false, person = false, echo = false, lastSaid = "";
+  let screened = false, person = !!o.calledIn, echo = false, lastSaid = "";
   let busy = false;
   let running: AbortController | null = null, speakingUntil = 0, quiet = 0, timer: ReturnType<typeof setTimeout> | undefined;
   const startedAt = Date.now();

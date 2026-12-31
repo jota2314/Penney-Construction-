@@ -24,6 +24,8 @@ export function callEvidence(rows: CallRow[]): { byProject: Map<string, string[]
   const byProject = new Map<string, string[]>(), other: string[] = [];
   const add = (id: string | null, line: string) => (id ? void byProject.set(id, [...(byProject.get(id) ?? []), line]) : void other.push(line));
   for (const r of [...rows].reverse()) {
+    // Anybody can call and say anything. A number we don't know is for the page, not for the plan.
+    if (r.person_key.startsWith("unknown:")) continue;
     const when = `${etDate(r.created_at)} ${etTimeLabel(r.created_at)}`;
     const who = r.role === "sub" ? r.person_name : `${r.person_name} (Penney)`;
     for (const n of r.notes ?? []) add(n.projectId, noteLine(n, who, when));
