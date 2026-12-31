@@ -5,7 +5,8 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { pokeBoard } from "./board";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
-import { opening, openingIn, TALKER, TOOLS } from "./talk";
+import { takeOrders } from "./orders";
+import { DO_TOOL, opening, openingAsked, openingBack, openingIn, openingOffer, openingTry, TALKER, TOLD, TOOLS as BASE } from "./talk";
 import { TALK_SECONDS } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -19,7 +20,17 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   if (error) throw new Error(error.message);
   if (!data) return null;
   const row = data as unknown as CallRow, calledIn = row.slot.startsWith("in-");
-  const client = await getAnthropicClient(admin);
+  const TOOLS = row.can_do ? [...BASE, DO_TOOL] : BASE, me = row.person_name.split(/\s+/)[0];
+  // Told once is told. If it can't be looked up, he says it.
+  const keys = [row.person_key, ...(row.can_do?.name === "Jorge" || row.person_key === "voice-test" ? ["jorge", "voice-test"] : [])];
+  const [client, past] = await Promise.all([
+    getAnthropicClient(admin),
+    admin.from("schedule_calls").select("transcript").in("person_key", keys).neq("id", row.id).in("outcome", ["settled", "partly", "busy", "hung_up"]).order("created_at", { ascending: false }).limit(20),
+  ]);
+  const told = !row.person_key.startsWith("unknown:") && (past.data ?? []).some((p) => {
+    const t = p.transcript as CallRow["transcript"], at = t.findIndex((x) => x.by === "agent" && TOLD.test(x.text));
+    return at >= 0 && t.slice(at + 1).some((x) => x.by === "person");
+  });
   const used = { input: 0, output: 0, write: 0, read: 0 };
   let failedOnce = false;
   const model: Model = async (messages, onText, signal) => {
@@ -54,8 +65,8 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
     if (e) console.error("[calls] save failed", e.message);
   };
   const line = startLine({
-    ws, items: row.items, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
-    calledIn, hello: calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : row.person_name.split(/\s+/)[0]) : opening(row.person_name.split(/\s+/)[0], row.work_date),
+    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: takeOrders(admin, row), model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
+    calledIn, hello: row.person_key === "voice-test" ? openingTry(me, told) : calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : me, told) : row.slot.startsWith("ask-") ? openingAsked(me, row.why.split(" ")[0], told) : row.slot.startsWith("back-") ? openingBack(me, told) : !row.items.length ? openingOffer(me, row.can_do?.waiting, told) : opening(me, row.work_date, told),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });
   const saved = line.finished.then(async (r) => {

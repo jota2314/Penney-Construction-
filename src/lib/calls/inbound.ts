@@ -6,19 +6,21 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { planContext } from "@/lib/tomorrow/propose";
 import { workDateAfter } from "@/lib/tomorrow/run";
 import { recentCalls } from "./log";
-import { callMode, reachable } from "./look";
-import { briefIn, type CallItem } from "./talk";
+import { callMode, callVoice, reachable } from "./look";
+import { cameOf, canDo, isBoss } from "./can";
+import { briefBoss, briefIn, type CallItem } from "./talk";
 import { callXml, sayXml, usPhone } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
 const KNOWN_A_DAY = 12, UNKNOWN_A_DAY = 3, ALL_UNKNOWN_A_DAY = 25, DAYS_AHEAD = 10, JOBS = 14;
 
 /** Somebody dialed the company number. Work out who it is, what they may hear, and put the agent on. */
-export async function takeInbound(admin: Admin, from: string, sid: string): Promise<string> {
-  if ((await callMode(admin)) === "off") return sayXml("Hi, this is the scheduling line at Penney Construction. It is off right now.");
+export async function takeInbound(admin: Admin, from: string, sid: string, vouched = false): Promise<string> {
+  const mode = await callMode(admin);
+  if (mode === "off") return sayXml("Hi, this is the scheduling line at Penney Construction. It is off right now.");
   const at = new Date(), today = todayET(at), workDate = workDateAfter(today), phone = usPhone(from);
   const [ctx, rows] = await Promise.all([planContext(admin, { today, workDate }), recentCalls(admin, today, 0)]);
-  const people = await reachable(admin, "team", ctx);
+  const people = await reachable(admin, ctx);
   const who = phone ? people.find((p) => p.phone === phone) ?? null : null;
   const key = who?.key ?? `unknown:${phone ?? "hidden"}`;
   const calledIn = rows.filter((r) => r.slot.startsWith("in-"));
@@ -53,11 +55,13 @@ export async function takeInbound(admin: Admin, from: string, sid: string): Prom
 
   const days: string[] = [];
   for (let d = workDate; days.length < 6; d = workDateAfter(d)) days.push(d);
+  const boss = who && isBoss(who) ? canDo(ctx, people, who, vouched) : null;
   const role = who?.role ?? "sub", slot = `in-${sid}`;
   const { data, error } = await admin.from("schedule_calls").insert({
     slot, person_key: key, person_name: who?.name ?? "Somebody new", role, work_date: workDate, call_sid: sid, status: "calling",
     why: who ? "They called him." : `Called from ${phone ?? "a hidden number"}, which is not on file.`, items,
-    brief: briefIn({ name: who?.name.split(/\s+/)[0] ?? null, role, today, workDate, now: etTimeLabel(at), items, days, missed, noPhone: people.filter((p) => !p.phone && p.role !== "sub").map((p) => p.name) }),
+    can_do: boss,
+    brief: [briefIn({ name: who?.name.split(/\s+/)[0] ?? null, role, today, workDate, now: etTimeLabel(at), items, days, missed, noPhone: people.filter((p) => !p.phone && p.role !== "sub").map((p) => p.name), onlyJorge: mode === "jorge" && !boss, boss: !!boss }), boss && briefBoss(boss, { came: cameOf(rows, key) })].filter(Boolean).join("\n\n"),
   }).select("id").single();
   let callId = data?.id as string | undefined;
   if (error) {
@@ -67,5 +71,5 @@ export async function takeInbound(admin: Admin, from: string, sid: string): Prom
     callId = again.data?.id as string | undefined;
   }
   if (!callId) throw new Error("No call row");
-  return callXml(callId, items.map((i) => i.job));
+  return callXml(callId, items.map((i) => i.job), await callVoice(admin));
 }

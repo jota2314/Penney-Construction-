@@ -48,11 +48,11 @@ export function signedForm(signature: string | null, form: URLSearchParams): boo
 
 const xml = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 export const sayXml = (words: string) => `<Response><Say>${xml(words)}</Say><Hangup/></Response>`;
-export function callXml(callId: string, hints: string[]): string {
+export function callXml(callId: string, hints: string[], voice: string): string {
   const attrs = Object.entries({
     url: lineUrl(), language: "en-US", ttsProvider: "ElevenLabs",
     // Version 4 with a low steadiness number: more life and up and down in the voice.
-    voice: "UgBBYS2sOqTuMpoF3BR0-v4-0.35_0.8", elevenlabsTextNormalization: "on",
+    voice: `${voice}-v4-0.35_0.8`, elevenlabsTextNormalization: "on",
     transcriptionLanguage: "multi", transcriptionProvider: "Deepgram", speechModel: "nova-3-general",
     speechTimeout: "600", partialPrompts: "true", interruptible: "speech", interruptSensitivity: "medium",
     ignoreBackchannel: "true", echoPromptFiltering: "true", reportInputDuringAgentSpeech: "none",
@@ -73,9 +73,9 @@ async function api(path: string, body?: URLSearchParams) {
   return data;
 }
 
-export async function placeCall(to: string, callId: string, hints: string[]): Promise<string> {
+export async function placeCall(to: string, callId: string, hints: string[], voice: string): Promise<string> {
   const data = await api("Calls.json", new URLSearchParams({
-    To: to, From: FROM, Twiml: callXml(callId, hints), Timeout: String(RING), TimeLimit: String(TALK_SECONDS), Record: "false",
+    To: to, From: FROM, Twiml: callXml(callId, hints, voice), Timeout: String(RING), TimeLimit: String(TALK_SECONDS), Record: "false",
   }));
   if (!data.sid) throw new Error("Twilio gave no call id");
   return data.sid;

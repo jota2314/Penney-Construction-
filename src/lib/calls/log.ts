@@ -1,7 +1,7 @@
 import "server-only";
 import { addDays, etDate, etStartOfDay, etTimeLabel } from "@/lib/sub-portal/et-day";
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { noteLine, type CallItem, type CallNote, type CallRole, type Turn } from "./talk";
+import { noteLine, type CallItem, type CallNote, type CallRole, type CanDo, type Order, type Turn } from "./talk";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -10,6 +10,7 @@ export interface CallRow {
   work_date: string; why: string; items: CallItem[]; brief: string;
   status: "planned" | "calling" | "talking" | "done" | "no_answer" | "failed";
   outcome: string | null; call_sid: string | null; notes: CallNote[]; transcript: Turn[]; detail: string | null;
+  can_do: CanDo | null; orders: Order[];
 }
 
 export async function recentCalls(admin: Admin, today: string, days: number): Promise<CallRow[]> {
@@ -25,10 +26,12 @@ export function callEvidence(rows: CallRow[]): { byProject: Map<string, string[]
   const add = (id: string | null, line: string) => (id ? void byProject.set(id, [...(byProject.get(id) ?? []), line]) : void other.push(line));
   for (const r of [...rows].reverse()) {
     // Anybody can call and say anything. A number we don't know is for the page, not for the plan.
-    if (r.person_key.startsWith("unknown:")) continue;
+    if (r.person_key.startsWith("unknown:") || r.person_key === "voice-test") continue;
     const when = `${etDate(r.created_at)} ${etTimeLabel(r.created_at)}`;
     const who = r.role === "sub" ? r.person_name : `${r.person_name} (Penney)`;
     for (const n of r.notes ?? []) add(n.projectId, noteLine(n, who, when));
+    // A board change they ordered on the phone. The board shows it too, this says who wanted it.
+    for (const x of r.orders ?? []) if (x.status === "done" && x.projectId && ["add", "move", "take_off"].includes(x.kind)) add(x.projectId, `- ${when} ${who} ordered this on the phone and it is on the board: ${x.result.replace(/^Done\. /, "")}`);
     // A call that broke off may have said more than got written down.
     if ((r.outcome === "hung_up" || r.outcome === "failed") && r.transcript?.some((t) => t.by === "person")) {
       const said = r.transcript.map((t) => `${t.by === "agent" ? "Agent" : r.person_name}: ${t.text}`).join(" / ").slice(-1200);

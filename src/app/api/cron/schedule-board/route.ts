@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { boardAfterCalls } from "@/lib/calls/board";
+import { runOrders } from "@/lib/calls/orders";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const maxDuration = 300;
@@ -10,6 +11,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   after(async () => {
+    try { console.log("[calls] orders", await runOrders(createAdminClient())); }
+    catch (e) { console.error("[calls] orders failed", e instanceof Error ? e.message.slice(0, 300) : "unknown"); }
     try { console.log("[calls] board after calls", await boardAfterCalls(createAdminClient())); }
     catch (e) { console.error("[calls] board after calls failed", e instanceof Error ? e.message.slice(0, 300) : "unknown"); }
   });

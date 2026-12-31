@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   if (!signedForm(request.headers.get("x-twilio-signature"), form)) return new Response("Not here", { status: 403 });
   let xml: string;
   try {
-    xml = await takeInbound(createAdminClient(), form.get("From") ?? "", form.get("CallSid") ?? "");
+    xml = await takeInbound(createAdminClient(), form.get("From") ?? "", form.get("CallSid") ?? "", /^TN-Validation-Passed-[AB]/.test(form.get("StirVerstat") ?? ""));
   } catch (e) {
     console.error("[calls] could not take a call", e instanceof Error ? e.message.slice(0, 200) : "unknown");
     xml = sayXml("Hi, this is the scheduling line at Penney Construction. Something went wrong on our end. Please try again in a few minutes.");

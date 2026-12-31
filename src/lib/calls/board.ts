@@ -18,7 +18,7 @@ export async function boardAfterCalls(admin: Admin) {
   if (seeded.error) throw new Error(seeded.error.message);
   const { data: was, error } = await admin.from("app_settings").select("value").eq("key", DONE_KEY).single();
   if (error) throw new Error(error.message);
-  const news = rows.filter((r) => r.status === "done" && !r.person_key.startsWith("unknown:") && Date.parse(r.updated_at) > Date.parse(was.value) && r.notes.some((n) => n.projectId && n.day === workDate));
+  const news = rows.filter((r) => r.status === "done" && !r.person_key.startsWith("unknown:") && r.person_key !== "voice-test" && Date.parse(r.updated_at) > Date.parse(was.value) && r.notes.some((n) => n.projectId && n.day === workDate));
   if (!news.length) return { skipped: "nothing new" };
   // Whoever moves the mark does the work. Two calls ending together cannot both run it.
   const mark = new Date(Math.max(...news.map((r) => Date.parse(r.updated_at)))).toISOString();

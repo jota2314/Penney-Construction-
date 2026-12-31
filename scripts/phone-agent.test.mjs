@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadCalls } from "./phone-agent-load.mjs";
-const { startLine, isEcho, phoneRobot, checkNote, someoneHurt, noteLine, opening } = loadCalls();
+const { startLine, isEcho, phoneRobot, checkNote, someoneHurt, noteLine, opening, checkOrder, TALKER } = loadCalls();
 const ITEMS = [{ code: "J1", projectId: "p1", job: "Alder Street", ask: "Is rough electrical on Monday", options: "Tuesday" }];
 const DAY = "2027-01-04";
 const note = (o = {}) => ({ type: "tool_use", id: `t${Math.random()}`, name: "write_down", input: { job: "J1", day: DAY, coming: "yes", time: "07:00", crew: 2, work: "rough electrical", needs: "", words: "we'll be there at seven", ...o } });
@@ -74,8 +74,8 @@ test("hanging up keeps what was written down", async () => {
 test("the time cap says goodbye", async () => {
   const c = call([], { maxMs: 20 }); await c.line.finished; assert.match(c.said(), /got to run/);
 });
-test("every opening says it is an AI and that the call is transcribed", () => {
-  assert.match(opening("Vic", DAY), /AI/); assert.match(opening("Vic", DAY), /transcribed/); assert.match(opening("Vic", DAY), /Monday/);
+test("every opening gives his own name and says once that it is written down, and he owns up to being an AI when asked", () => {
+  assert.match(opening("Vic", DAY), /Max/); assert.match(TALKER, /Never say you.re human/); assert.match(opening("Vic", DAY), /writing this down/); assert.doesNotMatch(opening("Vic", DAY, true), /writing|transcribed/); assert.match(opening("Vic", DAY), /Monday/);
 });
 test("the evidence line keeps doubt and needs", () => {
   const l = noteLine({ projectId: "p1", job: "A", day: DAY, coming: "maybe", time: "", crew: null, work: "", needs: "panel by Friday", words: "if the panel shows" }, "Vic", "2026-12-31 2:10 PM");
@@ -119,4 +119,23 @@ test("a wrong guess is thrown away and never heard", async () => {
   c.line.talking("Tuesday"); await wait(140); c.line.heard("Tuesday is no good");
   await c.line.finished; assert.doesNotMatch(c.said(), /WRONG/); assert.match(c.said(), /No Tuesday/);
   assert.equal(c.asked[2].at(-1).content.at(-1).text, "Tuesday is no good");
+});
+
+const CAN = { name: "Rob", profileId: null, sure: true, people: [{ code: "E1", key: "employee:e1", name: "Ned", what: "crew", phone: true, email: true }], jobs: [{ code: "J1", projectId: "p1", job: "Alder Street", pm: "Rob" }], rows: [{ code: "R1", id: "r1", projectId: "p1", start: DAY, end: DAY, text: "Framing" }, { code: "", id: "r2", projectId: "p1", start: DAY, end: DAY, text: "Inspection" }] };
+const order = (o) => checkOrder({ kind: "move", who: [], job: "J1", line: "R1", day: "2027-01-05", text: "", ...o }, CAN, "2026-12-31", "2027-03-01");
+test("an order only touches people, jobs, lines and days it was handed", () => {
+  assert.equal(order({}).order.row, "r1");
+  assert.ok(order({ line: "", job: "J1", kind: "take_off" }).error); assert.equal(order({ kind: "email", who: ["E1"], text: "hi", line: "R1" }).order.row, null);
+  assert.ok(order({ line: "R9" }).error); assert.ok(order({ line: "" }).error); assert.ok(order({ day: "2026-12-30" }).error); assert.ok(order({ day: "2027-06-01" }).error);
+  assert.ok(order({ kind: "call", who: ["E7"], text: "hi" }).error); assert.ok(order({ kind: "call", who: ["E1"] }).error); assert.ok(order({ kind: "add", job: "J8", who: ["E1"] }).error);
+  assert.deepEqual(order({ kind: "call", who: ["E1"], text: "Is Monday on" }).order.who, ["employee:e1"]);
+});
+const doIt = (id = "d1") => ({ type: "tool_use", id, name: "do_it", input: { kind: "move" } });
+test("an order that failed is told to them before the call can end", async () => {
+  const c = call([[text("Moved it. Bye."), doIt(), end()], [text("Sorry, that one didn't take. Bye."), end()]], { act: async () => "NOT DONE. No such line." });
+  c.line.heard("Move the framing to Tuesday, bye"); await c.line.finished; assert.match(c.said(), /didn't take/);
+});
+test("somebody who may not give orders gets none done", async () => {
+  const c = call([[text("Okay."), doIt()], [text("I can't do that one. Bye."), end()]]);
+  c.line.heard("Move it to Tuesday"); await c.line.finished; assert.equal(c.asked[1].at(-1).content[0].content.startsWith("NOT DONE"), true);
 });

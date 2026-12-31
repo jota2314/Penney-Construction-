@@ -31,7 +31,7 @@ export async function getAgentNow(): Promise<AgentNow | null> {
   if (!user || !canViewJobBoard({ role: user.profile?.role, email: user.profile?.email ?? user.email })) return null;
   const admin = createAdminClient(), today = todayET();
   const [mode, rows, looking, plans] = await Promise.all([
-    callMode(admin), recentCalls(admin, today, 0),
+    callMode(admin), recentCalls(admin, today, 0).then((all) => all.filter((r) => r.person_key !== "voice-test")),
     admin.from("app_settings").select("value").eq("key", LOOKING_KEY).maybeSingle(),
     // Only what he put on the board himself. A plan a person changed is theirs.
     admin.from("schedule_checkins").select("id, project_id, work_date, status, proposal, final_plan, updated_at, projects(name)")
@@ -53,6 +53,9 @@ export async function getAgentNow(): Promise<AgentNow | null> {
   const did: AgentDid[] = rows.flatMap((r) => r.person_key.startsWith("unknown:") ? [] : (r.notes ?? []).flatMap((n, i) => n.projectId ? [{
     id: `${r.id}:${i}:${n.coming}${n.time}`, at: r.updated_at, time: etTimeLabel(r.updated_at), kind: "call" as const, projectId: n.projectId, job: n.job, text: said(first(r.person_name), n),
   }] : []));
+  for (const r of rows) for (const x of r.orders ?? []) if (x.status === "done" && x.projectId && ["add", "move", "take_off"].includes(x.kind)) {
+    did.push({ id: x.id, at: x.at, time: etTimeLabel(x.at), kind: "plan", projectId: x.projectId, job: x.job, text: `${x.result.replace(/^Done\. /, "").split(". ")[0].replace(/\.$/, "")}, for ${first(r.person_name)}` });
+  }
   for (const p of plans.data ?? []) {
     const plan = (p.final_plan ?? p.proposal) as FinalPlan | Proposal | null;
     const names = (plan?.people ?? []).map((x) => first(x.name));

@@ -13,7 +13,7 @@ export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"
 const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120;
 
 export function startLine(o: {
-  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; maxMs?: number;
+  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown) => Promise<string>; maxMs?: number;
   save?: (r: { notes: CallNote[]; turns: Turn[] }) => void; silence?: number; perChar?: number;
 }) {
   const { ws, items, model } = o, perChar = o.perChar ?? PER_CHAR, silence = o.silence ?? SILENCE;
@@ -114,7 +114,7 @@ export function startLine(o: {
         return hangUp("failed");
       }
       messages.push({ role: "assistant", content: blocks.length ? blocks : "(nothing)" });
-      let end: Outcome | null = null, refused = false;
+      let end: Outcome | null = null, refused = false, notDone = false;
       for (const b of blocks) {
         if (b.type !== "tool_use") continue;
         let answer = "Saved.";
@@ -124,10 +124,16 @@ export function startLine(o: {
             notes = addNote(notes, r.note);
             if (!r.note.words) answer = "Saved, but words was not something they said, so it does not count as a firm yes or no. Use their exact words.";
           }
+        } else if (b.name === "do_it") {
+          answer = o.act ? await o.act(b.input).catch(() => "NOT DONE. Something broke on our end.") : "NOT DONE. Not on this call.";
+          if (answer.startsWith("NOT DONE")) notDone = true;
         } else if (b.name === "end_call") { end = ((b.input as { outcome?: Outcome })?.outcome) ?? "partly"; answer = "Hanging up."; }
         results.push({ type: "tool_result", tool_use_id: b.id, content: answer });
       }
       o.save?.({ notes, turns });
+      if (closed) return;
+      // He may have said it was done. Tell them it wasn't before anything else.
+      if (notDone && trouble.push("order refused") <= 6) continue;
       if (end) return hangUp(end);
       if (pending.length) continue;
       // It only wrote something down: go round again so it speaks.

@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { lookNow, saveMyCell, setCallMode, type CallsData, type CallView } from "@/lib/actions/schedule-calls";
 import { cn } from "@/lib/utils";
 import { kindOf, stateOf } from "./call-state";
+import { VoicePicker } from "./voice-picker";
 import { Switchboard, Wave } from "./switchboard";
 
 const MODES = [
@@ -139,6 +140,7 @@ export function ScheduleCalls({ data }: { data: CallsData }) {
         <Answers calls={data.calls} today={data.today} onPick={open} />
         {shown && <Conversation key={shown.id} ref={conversation} call={shown} />}
       </div>
+      <VoicePicker current={data.voice} ready={!data.missing.length && !!data.phoneEnd && !live} />
       {data.calls.length > 0 && <Log calls={data.calls} picked={shown?.id ?? null} onPick={open} />}
     </div>
   );
@@ -202,6 +204,12 @@ function Conversation({ call, ref }: { call: CallView; ref: React.Ref<HTMLElemen
       </div>
       {call.why && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{call.why}</p>}
       {call.detail && <p className="mt-2 text-sm text-destructive">{call.detail}</p>}
+      {!!call.orders?.length && (
+        <div className="mt-3 text-sm">
+          <p className="font-semibold">Asked him to do</p>
+          <ul className="mt-1 flex flex-col gap-1">{call.orders.map((o) => <li key={o.id} className={cn("leading-relaxed", o.bad && "text-destructive")}>{o.text}</li>)}</ul>
+        </div>
+      )}
       <div ref={box} tabIndex={0} aria-label="What was said" className="mt-4 flex max-h-[65dvh] flex-col gap-2 overflow-y-auto rounded-2xl bg-muted/50 p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-4">
         {call.transcript.map((t, i) => (
           <p key={i} className={cn("max-w-[85%] rounded-2xl px-3.5 py-2 text-[15px] leading-snug", t.by === "agent" ? "self-start rounded-bl-md border bg-card" : "self-end rounded-br-md bg-primary text-primary-foreground")}>
