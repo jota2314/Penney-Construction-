@@ -35,7 +35,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import { ProjectQrCard } from "@/components/site-qr/project-qr-card";
+import { ProjectQrButton } from "@/components/site-qr/project-qr-button";
 import { PROJECT_TYPE_LABELS } from "@/lib/constants/project";
 import { ProjectClients, type ExtraClient } from "./project-clients";
 import { ProjectManagerPicker } from "./project-manager-picker";
@@ -333,69 +333,74 @@ export function ProjectDetailTabs({
           </div>
         </div>
 
-        <div className="mt-2 flex flex-col gap-1.5 text-xs text-muted-foreground md:flex-row md:flex-wrap md:items-center md:gap-x-5 md:gap-y-1 md:text-sm">
-          {projectAddress && (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <MapPin className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{projectAddress}</span>
+        <div className="mt-2 flex items-start gap-3 md:gap-5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-col gap-1.5 text-xs text-muted-foreground md:flex-row md:flex-wrap md:items-center md:gap-x-5 md:gap-y-1 md:text-sm">
+              {projectAddress && (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{projectAddress}</span>
+                </div>
+              )}
+              {customer && (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <User className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {customer.first_name} {customer.last_name}
+                  </span>
+                  {customer.phone && (
+                    <>
+                      <a
+                        href={`tel:${customer.phone}`}
+                        className="ml-auto shrink-0 font-medium text-amber-500 md:hidden"
+                      >
+                        Call
+                      </a>
+                      <a
+                        href={`tel:${customer.phone}`}
+                        className="hidden shrink-0 text-amber-500 hover:underline md:inline"
+                      >
+                        {customer.phone}
+                      </a>
+                    </>
+                  )}
+                  {customer.email && (
+                    <a
+                      href={`mailto:${customer.email}`}
+                      className="hidden max-w-[240px] truncate text-amber-500 hover:underline md:inline"
+                    >
+                      {customer.email}
+                    </a>
+                  )}
+                </div>
+              )}
+              <ProjectClients projectId={project.id} clients={extraClients} canEdit={canManageClients} />
+              <ProjectManagerPicker projectId={project.id} assignedPm={project.assigned_pm} members={teamMembers} canEdit={canAssignManager} />
+              {(pmName || estimatorName) && (
+                <div className="hidden items-center gap-1.5 text-xs md:flex">
+                  {pmName && (
+                    <span>
+                      PM: <span className="font-medium text-foreground">{pmName}</span>
+                    </span>
+                  )}
+                  {pmName && estimatorName && <span>·</span>}
+                  {estimatorName && (
+                    <span>
+                      Estimator: <span className="font-medium text-foreground">{estimatorName}</span>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
-          )}
-          {customer && (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <User className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">
-                {customer.first_name} {customer.last_name}
-              </span>
-              {customer.phone && (
-                <>
-                  <a
-                    href={`tel:${customer.phone}`}
-                    className="ml-auto shrink-0 font-medium text-amber-500 md:hidden"
-                  >
-                    Call
-                  </a>
-                  <a
-                    href={`tel:${customer.phone}`}
-                    className="hidden shrink-0 text-amber-500 hover:underline md:inline"
-                  >
-                    {customer.phone}
-                  </a>
-                </>
-              )}
-              {customer.email && (
-                <a
-                  href={`mailto:${customer.email}`}
-                  className="hidden max-w-[240px] truncate text-amber-500 hover:underline md:inline"
-                >
-                  {customer.email}
-                </a>
-              )}
-            </div>
-          )}
-          <ProjectClients projectId={project.id} clients={extraClients} canEdit={canManageClients} />
-          <ProjectManagerPicker projectId={project.id} assignedPm={project.assigned_pm} members={teamMembers} canEdit={canAssignManager} />
-          {(pmName || estimatorName) && (
-            <div className="hidden items-center gap-1.5 text-xs md:flex">
-              {pmName && (
-                <span>
-                  PM: <span className="font-medium text-foreground">{pmName}</span>
-                </span>
-              )}
-              {pmName && estimatorName && <span>·</span>}
-              {estimatorName && (
-                <span>
-                  Estimator: <span className="font-medium text-foreground">{estimatorName}</span>
-                </span>
-              )}
-            </div>
-          )}
-        </div>
 
-        {project.description && (
-          <p className="mt-2 hidden text-sm text-muted-foreground md:block">
-            {project.description}
-          </p>
-        )}
+            {project.description && (
+              <p className="mt-2 hidden text-sm text-muted-foreground md:block">
+                {project.description}
+              </p>
+            )}
+          </div>
+          {siteQr && <ProjectQrButton projectId={project.id} projectName={project.name} url={siteQr.url} open={siteQr.open} className="mt-1" />}
+        </div>
 
         <div className="mt-3 flex items-center justify-between text-xs md:text-sm">
           <span className="text-muted-foreground">
@@ -420,10 +425,6 @@ export function ProjectDetailTabs({
           />
         </div>
       </section>
-
-      {siteQr && (
-        <ProjectQrCard projectId={project.id} projectName={project.name} url={siteQr.url} open={siteQr.open} />
-      )}
 
       <div className="grid grid-cols-5 rounded-2xl border bg-card p-1 shadow-sm md:hidden">
         {primaryTabs.map((item) => {
