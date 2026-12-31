@@ -1,6 +1,10 @@
-/** Voices to try. The first is what he started with; the rest are ElevenLabs' own picks for natural conversation. */
+/** Voices to try. The first is what he started with; then Boston accents from the ElevenLabs library, then ElevenLabs' own picks for natural conversation. */
 export const VOICES = [
   { id: "UgBBYS2sOqTuMpoF3BR0", name: "First voice", like: "The one he has had until now" },
+  { id: "2vubyVoGjNJ5HPga4SkV", name: "Chris", like: "Boston. Strong accent, quick and dry" },
+  { id: "UZvBfqEdvCFLqsBOo9Zr", name: "Jerry", like: "Boston. Natural, easy to talk to" },
+  { id: "Kai8v6OYQRPG5WgxvCRF", name: "Straight talker", like: "Boston. Deep, a little rough, no nonsense" },
+  { id: "KK9lR299ZtSzsoNAj2Gh", name: "Sports fan", like: "Boston. Thick accent, loud and fast" },
   { id: "1SM7GgM6IMuvQlz2BwM3", name: "Mark", like: "Relaxed and laid back" },
   { id: "vBKc2FfBKJfcZNyEt1n6", name: "Finn", like: "Light and chatty" },
   { id: "dj3G1R1ilKoFKhBnWOzG", name: "Eryn", like: "Friendly and casual" },

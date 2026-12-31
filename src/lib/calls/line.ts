@@ -109,8 +109,8 @@ export function startLine(o: {
       if (!blocks) {
         messages.push({ role: "assistant", content: spoken.trim() || "(cut off)" });
         if (control.signal.aborted) { if (pending.length) continue; return listen(); }
-        // Honest, and true: the next hourly look tries again.
-        if (!spoken) { say("Sorry, I'm having trouble on my end. I'll try you again in a bit. Bye."); }
+        // Honest, and true: the next round tries again.
+        if (!spoken) { say("Sorry, I'm having trouble on my end. I'll try you again later. Bye."); }
         return hangUp("failed");
       }
       messages.push({ role: "assistant", content: blocks.length ? blocks : "(nothing)" });

@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 export const maxDuration = 300;
 
-/** Every hour of the work day: go over every job, decide who to call, and call them. */
+/** Runs every hour to keep the phone line and the board right. It only goes over the jobs and calls people on its two rounds. */
 export async function GET(request: Request) {
   if (!process.env.CRON_SECRET || request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   await pokeBoard();
   try {
     const r = await lookAndCall(createAdminClient());
-    console.log("[calls] hourly look", { skipped: r.skipped ?? null, called: r.called.length, noPhone: r.noPhone.length, failed: r.failed.length });
+    console.log("[calls] look", { skipped: r.skipped ?? null, called: r.called.length, noPhone: r.noPhone.length, failed: r.failed.length });
     return NextResponse.json(r);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

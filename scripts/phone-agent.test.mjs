@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadCalls } from "./phone-agent-load.mjs";
-const { startLine, isEcho, phoneRobot, checkNote, someoneHurt, noteLine, opening, checkOrder, TALKER } = loadCalls();
+const { startLine, isEcho, phoneRobot, checkNote, someoneHurt, noteLine, opening, checkOrder, TALKER, brief, briefIn } = loadCalls();
 const ITEMS = [{ code: "J1", projectId: "p1", job: "Alder Street", ask: "Is rough electrical on Monday", options: "Tuesday" }];
 const DAY = "2027-01-04";
 const note = (o = {}) => ({ type: "tool_use", id: `t${Math.random()}`, name: "write_down", input: { job: "J1", day: DAY, coming: "yes", time: "07:00", crew: 2, work: "rough electrical", needs: "", words: "we'll be there at seven", ...o } });
@@ -75,7 +75,7 @@ test("the time cap says goodbye", async () => {
   const c = call([], { maxMs: 20 }); await c.line.finished; assert.match(c.said(), /got to run/);
 });
 test("every opening gives his own name and says once that it is written down, and he owns up to being an AI when asked", () => {
-  assert.match(opening("Vic", DAY), /Max/); assert.match(TALKER, /Never say you.re human/); assert.match(opening("Vic", DAY), /writing this down/); assert.doesNotMatch(opening("Vic", DAY, true), /writing|transcribed/); assert.match(opening("Vic", DAY), /Monday/);
+  assert.equal(opening("Vic", true), "Hey Vic, this is Max from Penney Construction. Are you able to talk now?"); assert.match(TALKER, /Never say you.re human/); assert.match(opening("Vic"), /writing this down/);
 });
 test("the evidence line keeps doubt and needs", () => {
   const l = noteLine({ projectId: "p1", job: "A", day: DAY, coming: "maybe", time: "", crew: null, work: "", needs: "panel by Friday", words: "if the panel shows" }, "Vic", "2026-12-31 2:10 PM");
@@ -138,4 +138,16 @@ test("an order that failed is told to them before the call can end", async () =>
 test("somebody who may not give orders gets none done", async () => {
   const c = call([[text("Okay."), doIt()], [text("I can't do that one. Bye."), end()]]);
   c.line.heard("Move it to Tuesday"); await c.line.finished; assert.equal(c.asked[1].at(-1).content[0].content.startsWith("NOT DONE"), true);
+});
+
+test("he only swears with Penney's own people", () => {
+  const o = { name: "Vic", today: DAY, workDate: DAY, now: "9 AM", items: [], days: [DAY], missed: "" };
+  const sweary = /little sweary/, clean = /No swearing/;
+  for (const role of ["crew", "pm", "office"]) { assert.match(brief({ ...o, role }), sweary); assert.match(briefIn({ ...o, role }), sweary); }
+  assert.match(brief({ ...o, role: "sub" }), clean); assert.match(briefIn({ ...o, role: "sub" }), clean); assert.match(briefIn({ ...o, name: null, role: "crew" }), clean);
+  assert.doesNotMatch(TALKER, /shit|damn/);
+});
+
+test("our own job codes never reach the person an order goes to", () => {
+  assert.equal(order({ kind: "email", who: ["E1"], text: "You're at Alder Street (J1) on Monday." }).order.text, "You're at Alder Street on Monday.");
 });

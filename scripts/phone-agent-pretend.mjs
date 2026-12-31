@@ -49,7 +49,7 @@ function claude(model, system, prompt, effort) {
 async function run(name) {
   const b = BOSS[name], calledIn = !!IN[name] || (b && !b[2]), [who, role, given, persona, extra] = (b ?? IN[name] ?? CASES[name]), missed = b ? "" : extra;
   const list = b && can(who, extra.sure), items = given?.length ? given : b ? list.jobs.map((j) => J(j.code, j.job, "")) : [], did = [];
-  const hello = calledIn ? openingIn(who) : b && !given.length ? openingOffer(who, ["Milton", "Hank"]) : opening(who, workDate);
+  const hello = calledIn ? openingIn(who) : b && !given.length ? openingOffer(who, ["Milton", "Hank"]) : opening(who);
   const act = list && (async (raw) => { const r = checkOrder(raw, list, today, "2027-03-01"); const a = r.error ? `NOT DONE. ${r.error}` : list.sure ? (["call", "email"].includes(r.order.kind) ? "Set. It goes out when this call ends." : "Done. It is on the board.") : "Held. Say you'll call Milton right back on their own number to confirm, then say bye and end the call."; did.push(`  ORDER ${JSON.stringify(r.order ?? raw)} -> ${a}`); return a; });
   const system = `${TALKER}\n\n${(calledIn ? briefIn : brief)({ name: who, role, today, workDate, now: "1:15 PM", items: b ? given ?? [] : items, days, missed, noPhone: ["Hank"], boss: !!b })}${list ? `\n\n${briefBoss(list, extra)}` : ""}${FORMAT}`;
   let line, turnsLeft = 9;
