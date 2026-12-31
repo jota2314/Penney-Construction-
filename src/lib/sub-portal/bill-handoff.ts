@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAnthropicClient, CLAUDE_FALLBACK_MODELS } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 import { keyUuid } from "@/lib/ids/key-uuid";
 import { resolveSubNoticeRecipients } from "@/lib/notifications/sub-field-notify";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -283,6 +284,7 @@ Return ONLY valid JSON with exactly those ${keys.length} keys.`;
           },
           { timeout: remaining, maxRetries: 0 },
         );
+        await logReply("sub-bill-read", response);
         // Read the text block by type: a thinking model can lead with another block.
         const block = response.content.find((b) => b.type === "text");
         rawContent = block && block.type === "text" ? block.text.trim() : "";

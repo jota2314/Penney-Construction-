@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getAnthropicClientServer } from "@/lib/ai/claude-server";
+import { logReply } from "@/lib/ai/log-reply";
 
 const MODEL = "claude-haiku-4-5-20251001";
 
@@ -90,6 +91,7 @@ Order best first. Do not invent IDs — only use IDs from the list above.`;
       max_tokens: 600,
       messages: [{ role: "user", content: prompt }],
     });
+    await logReply("phase-line-link", response);
     const textBlock = response.content.find((c) => c.type === "text");
     if (!textBlock || textBlock.type !== "text") throw new Error("No text response");
     const raw = textBlock.text.trim().replace(/^```json\s*/, "").replace(/```$/, "").trim();

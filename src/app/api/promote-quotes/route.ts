@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getAnthropicClient, CLAUDE_FALLBACK_MODELS } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 import { loadSubDirectory, matchSubId } from "@/lib/subs/resolve-subcontractor";
 
 export const runtime = "nodejs";
@@ -186,6 +187,7 @@ Return ONLY valid JSON with those keys.`;
               max_tokens: 4000,
               messages: [{ role: "user", content: [documentContent, { type: "text", text: prompt }] }],
             });
+            await logReply("promote-quotes", resp);
             raw = resp.content[0]?.type === "text" ? resp.content[0].text.trim() : "";
             if (raw) break;
           } catch { continue; }

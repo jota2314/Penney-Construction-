@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getAnthropicClient, CLAUDE_SONNET_4_6, CLAUDE_SONNET_5_5 } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 const MODEL_ATTEMPT_MS = 45_000;
 
 /** Sonnet 5.5 reads first; Sonnet 4.6 takes over if it errors, refuses or returns bad JSON. */
@@ -52,6 +53,7 @@ export async function askClaude(
         ...(model === CLAUDE_SONNET_5_5 ? { thinking: SONNET_5_5_NO_THINKING } : {}),
         messages: [{ role: "user", content: content as never }],
       }, { timeout, maxRetries: 0, signal: AbortSignal.timeout(timeout) });
+      await logReply(`bill-${stage}`, response);
       // Read text blocks by type, not position: newer models can lead with a thinking block.
       const text = response.content
         .map((block) => (block.type === "text" ? block.text : ""))

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getAnthropicClient, CLAUDE_FALLBACK_MODELS, nowStamp } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -44,6 +45,7 @@ Return JSON array only, no markdown fences, no other text.`}`;
             content: question || systemPrompt,
           }],
         });
+        await logReply("takeoff-analyze", response);
         responseText = response.content[0]?.type === "text" ? response.content[0].text : "";
         if (responseText) break;
       } catch {

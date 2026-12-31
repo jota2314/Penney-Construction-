@@ -18,6 +18,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAnthropicClientServer } from "@/lib/ai/claude-server";
+import { logReply } from "@/lib/ai/log-reply";
 import { EMAIL_STYLE_GUIDE } from "@/lib/ai/email-style";
 
 const MODEL = "claude-haiku-4-5-20251001";
@@ -174,6 +175,7 @@ Return the JSON now.`;
       system: systemPrompt,
       messages: [{ role: "user", content: userMsg }],
     });
+    await logReply("draft-reply", resp);
     const txt = resp.content.find((c) => c.type === "text");
     if (!txt || txt.type !== "text") return SKIP;
     const raw = txt.text.trim().replace(/^```json\s*/i, "").replace(/```$/i, "").trim();

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getAnthropicClient, CLAUDE_FALLBACK_MODELS } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 import { resolveSubcontractorId } from "@/lib/subs/resolve-subcontractor";
 
 export const runtime = "nodejs";
@@ -101,6 +102,7 @@ Return ONLY valid JSON:
             ],
           }],
         });
+        await logReply("upload-quote", response);
         rawContent = response.content[0]?.type === "text" ? response.content[0].text.trim() : "";
         if (rawContent) break;
       } catch { continue; }

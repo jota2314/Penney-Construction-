@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getUser } from "@/lib/auth/get-user";
 import { getAnthropicClient, CLAUDE_FALLBACK_MODELS } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -91,6 +92,7 @@ async function askClaude(
         max_tokens: maxTokens,
         messages: [{ role: "user", content: content as never }],
       });
+      await logReply("deposit-capture", response);
       const text =
         response.content[0]?.type === "text" ? response.content[0].text.trim() : "";
       if (text) {

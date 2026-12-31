@@ -16,6 +16,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { extractAttachmentText, type AttachmentMeta } from "@/lib/actions/extract-attachment";
 import { getAnthropicClientServer } from "@/lib/ai/claude-server";
+import { logReply } from "@/lib/ai/log-reply";
 
 const MODEL = "claude-haiku-4-5-20251001";
 
@@ -133,6 +134,7 @@ DOCUMENT:\n${docText}`,
         },
       ],
     });
+    await logReply("attachment-match", resp);
     const txt = resp.content.find((c) => c.type === "text");
     if (txt && txt.type === "text") {
       const raw = txt.text.trim().replace(/^```json\s*/, "").replace(/```$/, "").trim();

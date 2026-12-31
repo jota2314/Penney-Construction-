@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getAnthropicClient, CLAUDE_FALLBACK_MODELS } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 import { z } from "zod";
 
 export const runtime = "nodejs";
@@ -133,6 +134,7 @@ Rules:
           max_tokens: 8000,
           messages: [{ role: "user", content: prompt }],
         });
+        await logReply("auto-link-invoices", res);
         rawContent = res.content[0]?.type === "text" ? res.content[0].text.trim() : "";
         if (rawContent) break;
       } catch { continue; }

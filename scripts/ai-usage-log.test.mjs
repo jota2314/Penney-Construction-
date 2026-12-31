@@ -1,7 +1,7 @@
 // Every Claude run is in the usage log, test runs marked. No network, no database. node --test scripts/ai-usage-log.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 const ts = createRequire(import.meta.url)("typescript");
 
@@ -30,4 +30,13 @@ test("the live app logs as itself, anything else as a test, with the cost", asyn
 test("a made-up test user does not lose the entry", async () => {
   const rows = await log({ NODE_ENV: "development" }, { userId: "00000000-0000-4000-8000-000000000000" }, [{ code: "23503", message: "no such user" }]);
   assert.equal(rows.length, 2); assert.equal(rows[1].user_id, null); assert.equal(rows[1].endpoint, "test:robot");
+});
+
+test("no Claude call in the app goes unlogged", () => {
+  const src = new URL("../src/", import.meta.url), missing = [];
+  for (const f of readdirSync(src, { recursive: true }).map(String).filter((x) => /\.tsx?$/.test(x))) {
+    const code = readFileSync(new URL(f.replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/"), src), "utf8");
+    if (/\bmessages\s*\.(create|stream|parse|toolRunner)\(/.test(code) && !/\b(logAiUsage|logReply)\(/.test(code)) missing.push(f);
+  }
+  assert.deepEqual(missing, []);
 });

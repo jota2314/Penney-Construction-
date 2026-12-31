@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getAnthropicClient, nowStamp, CLAUDE_FALLBACK_MODELS } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 
 const SYSTEM_PROMPT = `You are an intake parser for a residential general contractor. The user is sending you either a voice transcript or a picture (handwritten note, business card, screenshot, sketch, contact form, photo of a written estimate). Extract the structured fields about the new job they want to create.
 
@@ -117,6 +118,7 @@ export async function POST(request: Request) {
           system,
           messages: [{ role: "user", content: userContent }],
         });
+        await logReply("project-intake", message);
         const text = message.content[0]?.type === "text" ? message.content[0].text.trim() : "";
         if (text) {
           raw = text;

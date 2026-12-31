@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getAnthropicClient, CLAUDE_FALLBACK_MODELS } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 import { resolveSubcontractorId } from "@/lib/subs/resolve-subcontractor";
 import { resolveVendorType } from "@/lib/finance/spend-category";
 
@@ -148,6 +149,7 @@ Return ONLY valid JSON with exactly those ${targetQuote ? "6" : "9"} keys.`;
             content: [documentContent, { type: "text", text: extractionPrompt }],
           }],
         });
+        await logReply("quote-invoice", response);
         rawContent = response.content[0]?.type === "text" ? response.content[0].text.trim() : "";
         if (rawContent) break;
       } catch { continue; }

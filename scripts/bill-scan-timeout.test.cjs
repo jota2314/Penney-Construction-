@@ -21,7 +21,7 @@ function harness(respond) {
         calls.push({ body, options });
         return respond(calls.length, options, ms => { now += ms; });
       } } }),
-    } : {},
+    } : name === '@/lib/ai/log-reply' ? { logReply: async () => {} } : {},
   });
   return { ask: module.exports.askClaude, calls, logs, duration: module.exports.maxDuration };
 }

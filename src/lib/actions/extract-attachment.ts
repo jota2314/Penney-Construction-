@@ -1,5 +1,6 @@
 import { SupabaseClient } from "@supabase/supabase-js";
 import { getAnthropicClient, CLAUDE_HAIKU } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 import { spreadsheetBufferToCsv } from "@/lib/spreadsheets/to-csv";
 
 export interface AttachmentMeta {
@@ -126,6 +127,7 @@ export async function extractAttachmentText(
                 },
               ],
             });
+            await logReply("extract-attachment", response);
             extractedText =
               response.content[0]?.type === "text"
                 ? response.content[0].text

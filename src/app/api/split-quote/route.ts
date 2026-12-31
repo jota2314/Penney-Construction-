@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getAnthropicClient, CLAUDE_FALLBACK_MODELS } from "@/lib/ai/claude";
+import { logReply } from "@/lib/ai/log-reply";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -77,6 +78,7 @@ Return ONLY a JSON array:
           max_tokens: 2000,
           messages: [{ role: "user", content: prompt }],
         });
+        await logReply("split-quote", response);
         rawContent = response.content[0]?.type === "text" ? response.content[0].text.trim() : "";
         if (rawContent) break;
       } catch { continue; }
