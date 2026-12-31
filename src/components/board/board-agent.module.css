@@ -1,0 +1,7 @@
+/* The agent walking from his desk to a job's row and back. */
+.walker { transition: transform 850ms cubic-bezier(0.5, 0, 0.2, 1); will-change: transform; }
+.bob { transform-origin: 50% 90%; }
+.busy { animation: bob 1100ms ease-in-out infinite; }
+@keyframes bob { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg) translateY(-3px); } }
+.lit { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 12px; transition: outline-color 300ms; }
+@media (prefers-reduced-motion: reduce) { .walker { transition: none; } .busy { animation: none; } }

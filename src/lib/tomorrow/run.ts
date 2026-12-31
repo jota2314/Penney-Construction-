@@ -117,10 +117,13 @@ async function scheduleSheet(admin: Admin, workDate: string) {
  * again with the reports and emails that came in since. A job somebody
  * answered by hand is theirs and stays as they left it.
  */
-async function plan(admin: Admin, today: string, workDate: string, mode: TomorrowMode) {
-  const { jobs, usedAi, nameOf } = await buildProposals(admin, { today, workDate, log: true });
+async function plan(admin: Admin, today: string, workDate: string, mode: TomorrowMode, only?: Set<string>) {
+  const made = await buildProposals(admin, { today, workDate, log: true }), { usedAi, nameOf } = made;
   // The board alone is not a plan worth showing a client. The next tick tries again.
   if (!usedAi) throw new Error("The AI plan did not come back");
+  // During the day: the jobs somebody just called about, and the ones he already put on the board for that day, so nobody is in two places.
+  const his = only ? new Set((await loadCheckins(admin, workDate)).filter((r) => r.board_phase_ids.length).map((r) => r.project_id)) : null;
+  const jobs = only ? made.jobs.filter((j) => only.has(j.projectId) || his!.has(j.projectId)) : made.jobs;
   if (!jobs.length) return { jobs: 0 };
   const { error } = await admin.from("schedule_checkins").upsert(jobs.map((j) => ({
     project_id: j.projectId, work_date: workDate, pm_profile_id: j.pmId, proposal: j.proposal, before_people: j.before,
@@ -139,6 +142,17 @@ async function plan(admin: Admin, today: string, workDate: string, mode: Tomorro
     if (saveError) throw new Error(saveError.message);
   }
   return { jobs: jobs.length };
+}
+
+/**
+ * People just told him something on the phone about the next work day: change
+ * the board now instead of tonight. Same rules as the evening, so what the
+ * office put there stays. Never while the evening steps are running.
+ */
+export async function planAfterCalls(admin: Admin, projectIds: string[], now = new Date()) {
+  const mode = await tomorrowMode(admin), { hour } = etParts(now), today = todayET(now);
+  if (mode !== "team" || (hour >= 18 && hour < 21)) return { skipped: "the evening schedule has it" };
+  return plan(admin, today, workDateAfter(today), mode, new Set(projectIds));
 }
 
 const officeList = (mode: TomorrowMode) => (mode === "team" ? OFFICE_EMAILS : [JORGE_EMAIL]);

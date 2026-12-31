@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { pokeBoard } from "@/lib/calls/board";
 import { lookAndCall } from "@/lib/calls/look";
 import { answerOurNumber, phoneMissing } from "@/lib/calls/twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -13,6 +14,8 @@ export async function GET(request: Request) {
   if (!phoneMissing().length) {
     await answerOurNumber().then((s) => console.log("[calls] answering our number:", s), (e) => console.error("[calls] number check failed", e instanceof Error ? e.message : "unknown"));
   }
+  // Anything a call left behind that never reached the board.
+  await pokeBoard();
   try {
     const r = await lookAndCall(createAdminClient());
     console.log("[calls] hourly look", { skipped: r.skipped ?? null, called: r.called.length, noPhone: r.noPhone.length, failed: r.failed.length });

@@ -178,6 +178,7 @@ function TvCard({
   return (
     <button
       type="button"
+      data-job={job.id}
       onClick={() => onOpen(job.id)}
       className={`flex flex-col gap-2 rounded-lg border border-l-4 border-border bg-card p-3 text-left hover:border-primary/50 ${stripe}`}
     >

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { BoardBar, BoardData, BoardJob } from "@/lib/board/board-data";
+import { BoardAgent } from "./board-agent";
 import { BoardJobSchedule } from "./board-job-schedule";
 import type { CrewBoardData } from "@/lib/board/crew-board-data";
 import { moveBoardPhases } from "@/lib/actions/board";
@@ -893,6 +894,7 @@ export function JobBoard({
         </div>
       )}
 
+      <BoardAgent />
       {mode !== "tv" && !focusedJob && <SubsTodayStrip onOpenProject={setOpenProject} />}
       {healthError && <p className="text-xs text-red-400">{healthError} — tap Refresh to retry.</p>}
 

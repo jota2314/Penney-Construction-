@@ -2,6 +2,7 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { getAnthropicClient, logAiUsage } from "@/lib/ai/claude";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { pokeBoard } from "./board";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
 import { opening, openingIn, TALKER, TOOLS } from "./talk";
@@ -62,6 +63,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
       status: "done", outcome: r.outcome, notes: r.notes, transcript: r.turns,
       detail: r.trouble.length ? r.trouble.join(" | ").slice(0, 500) : null,
     });
+    await pokeBoard();
     const waits = [...r.waits].sort((a, b) => a - b);
     console.log("[calls] call ended", { call: row.id, outcome: r.outcome, notes: r.notes.length, trouble: r.trouble.length, middleWaitMs: waits[waits.length >> 1] ?? null });
     await logAiUsage({

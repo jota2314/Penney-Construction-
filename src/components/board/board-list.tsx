@@ -209,7 +209,7 @@ function JobCard({
         : "Not confirmed yet";
 
   return (
-    <li className="flex overflow-hidden rounded-xl border border-border bg-card">
+    <li data-job={job.id} className="flex overflow-hidden rounded-xl border border-border bg-card">
       <span className={cn("w-1 shrink-0", STATUS_DOT[job.boardStatus])} aria-hidden />
       <div className="min-w-0 flex-1 p-3 sm:p-4">
         <div className="flex items-start gap-3">
@@ -405,7 +405,7 @@ function QuietRow({
 }) {
   const stale = job.staleSteps.length;
   return (
-    <li className="flex items-center gap-3 border-t border-border px-3 py-2.5">
+    <li data-job={job.id} className="flex items-center gap-3 border-t border-border px-3 py-2.5">
       <span className={cn("h-2 w-2 shrink-0 rounded-full", STATUS_DOT[job.boardStatus])} aria-hidden />
       <div className="min-w-0 flex-1">
         <button

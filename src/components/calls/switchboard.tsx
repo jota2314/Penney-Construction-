@@ -28,7 +28,7 @@ export function Wave({ className }: { className?: string }) {
   );
 }
 
-export function Switchboard({ calls, looking, picked, onPick }: { calls: CallView[]; looking: boolean; picked: string | null; onPick: (id: string) => void }) {
+export function Switchboard({ calls, looking, away = false, picked, onPick }: { calls: CallView[]; looking: boolean; away?: boolean; picked: string | null; onPick: (id: string) => void }) {
   const board = useRef<HTMLDivElement>(null), bot = useRef<HTMLDivElement>(null);
   const [cords, setCords] = useState<Record<string, { d: string; x: number; y: number; loose: boolean }>>({});
   const shape = calls.map((c) => `${c.id}${kindOf(c)}`).join();
@@ -72,7 +72,7 @@ export function Switchboard({ calls, looking, picked, onPick }: { calls: CallVie
           );
         })}
       </svg>
-      <div ref={bot} className="relative mx-auto w-32 sm:w-40"><PenneyBot className={cn("h-auto w-full", looking && css.shake)} /></div>
+      <div ref={bot} data-bot-home className={cn("relative mx-auto w-32 sm:w-40", away && "opacity-0")}><PenneyBot className={cn("h-auto w-full", looking && css.shake)} /></div>
       <ul className={cn("relative mt-16 grid gap-x-2 gap-y-10 sm:mt-24", calls.length > 4 ? "grid-cols-4 lg:grid-cols-8" : "grid-cols-4")}>
         {calls.map((c) => {
           const k = kindOf(c);
