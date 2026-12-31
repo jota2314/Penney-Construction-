@@ -196,6 +196,23 @@ export function takeOrders(admin: Admin, row: CallRow) {
 }
 
 /** After a call: whatever they asked for that did not go out while they were talking. */
+/** His computer finished after he hung up: ring him with it, once, in working hours. Otherwise he hears it when he calls. */
+export async function computerCallBack(admin: Admin, id: string): Promise<string> {
+  const { data: work, error } = await admin.from("computer_work").select("id,call_id,status,told_at,ended_at").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!work || work.told_at || !work.ended_at || Date.now() - Date.parse(work.ended_at as string) > 10 * 60_000) return "nothing to say";
+  const { hour } = etParts(new Date());
+  if (hour < OPEN || hour >= CLOSE) return "too early or too late to call";
+  const today = todayET(), rows = await recentCalls(admin, today, 0), r = rows.find((x) => x.id === work.call_id);
+  if (!r?.can_do?.sure) return "no such call";
+  // Still talking to him, on this call or another: he hears it there.
+  if (rows.some((x) => x.person_key === r.person_key && (x.status === "calling" || x.status === "talking") && Date.now() - Date.parse(x.updated_at) < 6 * 60_000)) return "he is on the phone";
+  if (process.env.NODE_ENV !== "production") return "not here";
+  // The slot can only be used once, so a second knock never rings him twice.
+  await ring(admin, await lookAround(admin), r, r.person_key, `pc-${work.id}`, "His computer finished what he asked for.", [], []);
+  return "called";
+}
+
 export async function runOrders(admin: Admin): Promise<{ called: number; texted: number; emailed: number; failed: number }> {
   const out = { called: 0, texted: 0, emailed: 0, failed: 0 }, at = new Date(), today = todayET(at);
   const rows = await recentCalls(admin, today, 0);

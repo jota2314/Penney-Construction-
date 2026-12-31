@@ -13,7 +13,7 @@ export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"
 const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120, LAST_WORD = 2_500;
 
 export function startLine(o: {
-  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown, heard: number) => Promise<string>; news?: string[]; /** Looks things up, opens pages. Null for a tool that is not its own. */ desk?: (name: string, input: unknown) => Promise<string>; maxMs?: number;
+  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown, heard: number) => Promise<string>; news?: string[]; /** Looks things up, opens pages. Null for a tool that is not its own. */ desk?: (name: string, input: unknown, heard: number) => Promise<string>; maxMs?: number;
   save?: (r: { notes: CallNote[]; turns: Turn[] }) => void; silence?: number; perChar?: number;
 }) {
   const { ws, items, model } = o, perChar = o.perChar ?? PER_CHAR, silence = o.silence ?? SILENCE;
@@ -153,7 +153,7 @@ export function startLine(o: {
         } else if (b.name === "end_call") { end = ((b.input as { outcome?: Outcome })?.outcome) ?? "partly"; answer = "Hanging up."; }
         else if (o.desk) {
           looked = true;
-          answer = ++looks > 5 ? "Enough looking for now. Answer with what you have." : await o.desk(b.name ?? "", b.input).catch(() => "That did not work.");
+          answer = ++looks > 5 ? "Enough looking for now. Answer with what you have." : await o.desk(b.name ?? "", b.input, turns.filter((t) => t.by === "person").length).catch(() => "That did not work.");
         }
         results.push({ type: "tool_result", tool_use_id: b.id, content: answer });
       }
