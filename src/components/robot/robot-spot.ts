@@ -2,10 +2,12 @@
 
 import { useSyncExternalStore } from "react";
 
-/** Where this person keeps the robot, and whether they hid it. Kept on the device: a phone and a computer differ. */
-const SPOT = "robot-spot", HIDDEN = "robot-hidden", CHANGED = "robot-spot-changed";
+/** Where this person keeps the robot, and the side they tucked it into. Kept on the device: a phone and a computer differ. */
+const SPOT = "robot-spot", TUCKED = "robot-tucked", HIDDEN = "robot-hidden", CHANGED = "robot-spot-changed";
 /** How far across and down the open space it sits, 0 to 1, so it stays on screen when the window changes size. */
 export type Spot = { x: number; y: number };
+/** Put away into an edge, with a stripe left showing. `at` is how far along that edge, on the same 0 to 1 scale. */
+export type Tuck = { side: "left" | "right" | "top" | "bottom"; at: number };
 
 /** For browsers that refuse to save: it still moves and hides until the page is reloaded. */
 const memory = new Map<string, string>();
@@ -24,8 +26,16 @@ function subscribe(changed: () => void) {
 }
 
 export const saveSpot = (s: Spot) => write(SPOT, `${s.x.toFixed(4)},${s.y.toFixed(4)}`);
-export const hideRobot = (hidden: boolean) => write(HIDDEN, hidden ? "1" : "0");
-export const useRobotHidden = () => useSyncExternalStore(subscribe, () => read(HIDDEN) === "1", () => false);
+export function saveTuck(t: Tuck | null) {
+  // Hidden the first way (12/31, brought back from the + menu): that is a tuck now.
+  if (read(HIDDEN)) write(HIDDEN, "");
+  write(TUCKED, t ? `${t.side},${t.at.toFixed(4)}` : "");
+}
+export function useRobotTuck(): Tuck | null {
+  const saved = useSyncExternalStore(subscribe, () => read(TUCKED) || (read(HIDDEN) === "1" ? "right,0.7" : ""), () => "");
+  const m = saved.match(/^(left|right|top|bottom),(0(?:\.\d+)?|1(?:\.0+)?)$/);
+  return m ? { side: m[1] as Tuck["side"], at: Number(m[2]) } : null;
+}
 export function useRobotSpot(): Spot | null {
   const saved = useSyncExternalStore(subscribe, () => read(SPOT), () => "");
   const [x, y] = saved.split(",").map(Number);

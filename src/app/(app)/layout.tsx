@@ -52,7 +52,7 @@ export default async function AppLayout({
       {/* Floating AI chat — available on every page */}
       <FloatingChat robot={robot} onPhone />
       {/* What the + button opens */}
-      <QuickAdd robot={robot} viewer={{ role: user.profile?.role ?? null, email: user.profile?.email ?? user.email }} authorName={user.profile?.full_name ?? undefined} />
+      <QuickAdd viewer={{ role: user.profile?.role ?? null, email: user.profile?.email ?? user.email }} authorName={user.profile?.full_name ?? undefined} />
       {/* Background upload progress for daily-log photos — survives
           composer dismiss and route navigation. */}
       <UploadQueueBanner />
