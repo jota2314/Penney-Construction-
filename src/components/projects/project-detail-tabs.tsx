@@ -376,20 +376,10 @@ export function ProjectDetailTabs({
               )}
               <ProjectClients projectId={project.id} clients={extraClients} canEdit={canManageClients} />
               <ProjectManagerPicker projectId={project.id} assignedPm={project.assigned_pm} members={teamMembers} canEdit={canAssignManager} />
-              {(pmName || estimatorName) && (
-                <div className="hidden items-center gap-1.5 text-xs md:flex">
-                  {pmName && (
-                    <span>
-                      PM: <span className="font-medium text-foreground">{pmName}</span>
-                    </span>
-                  )}
-                  {pmName && estimatorName && <span>·</span>}
-                  {estimatorName && (
-                    <span>
-                      Estimator: <span className="font-medium text-foreground">{estimatorName}</span>
-                    </span>
-                  )}
-                </div>
+              {estimatorName && (
+                <span className="hidden text-xs md:inline">
+                  Estimator: <span className="font-medium text-foreground">{estimatorName}</span>
+                </span>
               )}
             </div>
 

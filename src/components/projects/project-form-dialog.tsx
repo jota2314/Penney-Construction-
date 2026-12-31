@@ -19,7 +19,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { canBeProjectManager } from "@/lib/auth/team-access";
+import { isExtraLogin, projectManagerChoices } from "@/lib/auth/team-access";
+import { PersonAvatar } from "./project-manager-picker";
 import { createProject, updateProject } from "@/lib/actions/projects";
 import { createCustomer } from "@/lib/actions/customers";
 import { AddressAutocomplete } from "@/components/ui/address-autocomplete";
@@ -618,7 +619,7 @@ export function ProjectFormDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">Unassigned</SelectItem>
-                      {teamMembers.map((m) => (
+                      {teamMembers.filter((m) => !isExtraLogin(m.email) || m.id === walkthroughAssignedTo).map((m) => (
                         <SelectItem key={m.id} value={m.id}>
                           {m.full_name ?? m.email}
                         </SelectItem>
@@ -713,7 +714,7 @@ export function ProjectFormDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">Unassigned</SelectItem>
-                      {teamMembers.map((m) => (
+                      {teamMembers.filter((m) => !isExtraLogin(m.email) || m.id === walkthroughAssignedTo).map((m) => (
                         <SelectItem key={m.id} value={m.id}>
                           {m.full_name ?? m.email}
                         </SelectItem>
@@ -777,8 +778,9 @@ export function ProjectFormDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">Unassigned</SelectItem>
-                      {teamMembers.filter((m) => canBeProjectManager(m.role) || m.id === assignedPm).map((m) => (
+                      {projectManagerChoices(teamMembers, assignedPm).map((m) => (
                         <SelectItem key={m.id} value={m.id}>
+                          <PersonAvatar name={m.full_name ?? m.email} size="sm" />
                           {m.full_name ?? m.email}
                         </SelectItem>
                       ))}
@@ -796,7 +798,7 @@ export function ProjectFormDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">Unassigned</SelectItem>
-                      {teamMembers.map((m) => (
+                      {teamMembers.filter((m) => !isExtraLogin(m.email) || m.id === assignedEstimator).map((m) => (
                         <SelectItem key={m.id} value={m.id}>
                           {m.full_name ?? m.email}
                         </SelectItem>
