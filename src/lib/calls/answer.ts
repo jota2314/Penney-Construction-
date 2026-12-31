@@ -9,6 +9,7 @@ import { takeComputer } from "./computer";
 import { COMPUTER_TOOL, openingDone, talkerFor } from "./computer-words";
 import { takeDesk } from "./desk";
 import { deskBrief, DESK_TOOLS } from "./desk-words";
+import { lessonsFor } from "./lessons";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
 import { takeOrders } from "./orders";
@@ -34,7 +35,9 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   const main = !!computer && (calledIn || row.slot.startsWith("pc-")), talker = main ? MAIN_TALKER : desk ? talkerFor(TALKER) : TALKER, MODEL = computer ? SMART : QUICK, BACKUP = computer ? QUICK : SMART;
   const ahead: string[] = [];
   for (let d = row.work_date; ahead.length < 6; d = workDateAfter(d)) ahead.push(d);
-  const brief = main ? mainBrief(row.can_do!, { today: todayET(), now: etTimeLabel(new Date()), days: ahead, computer: computer!.brief, before: await computer!.before().catch(() => null) }) : desk ? `${row.brief}\n\n${deskBrief(row.can_do!.name, lookOnly ? row.can_do!.jobs : undefined)}${computer ? `\n\n${computer.brief}` : ""}` : row.brief;
+  // Without them he still talks, so a failed lookup never costs the call.
+  const [before, lessons] = main ? await Promise.all([computer!.before().catch(() => null), lessonsFor(admin).catch((e) => { console.error("[calls] lessons", e instanceof Error ? e.message.slice(0, 200) : "unknown"); return [] as string[]; })]) : [null, []];
+  const brief = main ? mainBrief(row.can_do!, { today: todayET(), now: etTimeLabel(new Date()), days: ahead, computer: computer!.brief, before, lessons }) : desk ? `${row.brief}\n\n${deskBrief(row.can_do!.name, lookOnly ? row.can_do!.jobs : undefined)}${computer ? `\n\n${computer.brief}` : ""}` : row.brief;
   const TOOLS = row.can_do ? [...BASE, ...(lookOnly ? [] : [doTool(row.can_do)]), ...(desk ? DESK_TOOLS : []), ...(computer ? [COMPUTER_TOOL] : [])] : BASE, me = row.person_name.split(/\s+/)[0];
   // Told once is told. If it can't be looked up, he says it.
   const keys = [row.person_key, ...(row.can_do?.name === "Jorge" || row.person_key === "voice-test" ? ["jorge", "voice-test"] : [])];
@@ -80,7 +83,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
     if (e) console.error("[calls] save failed", e.message);
   };
   const line = startLine({
-    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news, desk: desk && ((tool, input, heard) => (computer && tool === COMPUTER_TOOL.name ? computer.run(input, heard) : desk.run(tool, input))), model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
+    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news, toldNow: computer?.toldNow, desk: desk && ((tool, input, heard) => (computer && tool === COMPUTER_TOOL.name ? computer.run(input, heard) : desk.run(tool, input))), model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
     calledIn, silence: main ? 15_000 : undefined, hello: row.person_key === "voice-test" ? openingTry(me, told) : calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : me, told) : row.slot.startsWith("ask-") ? openingAsked(me, row.why.split(" ")[0], told) : row.slot.startsWith("pc-") ? openingDone(me) : row.slot.startsWith("back-") ? openingBack(me, told) : !row.items.length ? openingOffer(me, row.can_do?.waiting, told) : opening(me, told),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });

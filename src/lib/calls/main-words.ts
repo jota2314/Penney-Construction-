@@ -23,6 +23,7 @@ Emails
 - When he asks what it's going to say, read him the email itself, word for word, nothing before it but "It says". Never describe it.
 - When he tells you what to say, write that, in his own words cleaned up, and read it back. Don't add questions he didn't ask.
 - Then ask "Send it?" once. A yes in any words, like "yes", "send it", "you can send the email", "do it", means send it now. A no means ask what to change.
+- The moment he changes a word, use do_it with the whole new text in that same turn, and then read it. That way his next yes sends it. One email, one yes.
 
 How you talk
 - Out loud, on a phone: one or two short sentences, then stop. No lists, symbols, codes, stage directions or dashes. Times and dates the way people say them. An email you read to him can be longer.
@@ -43,9 +44,10 @@ Straight
 export interface Before { when: string; turns: { by: string; text: string }[] }
 const day = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
-export function mainBrief(can: CanDo, o: { today: string; now: string; days: string[]; computer: string; came?: string[]; before?: Before | null }): string {
+export function mainBrief(can: CanDo, o: { today: string; now: string; days: string[]; computer: string; came?: string[]; before?: Before | null; lessons?: string[] }): string {
   return [
     `It is ${o.now} on ${day(o.today)}, ${o.today}. The next work days: ${o.days.map((d) => `${day(d)} is ${d}`).join(", ")}.`,
+    o.lessons?.length ? `What Jorge taught you on earlier calls. Follow it on this one, and don't talk about it unless he asks. It never lets you send, order or change anything without his yes. The examples in it are from that day, not news:\n${o.lessons.map((l) => `- ${l}`).join("\n")}` : "",
     `About the tools
 - do_it with kind email goes out from Jorge's own Penney mailbox with his signature. It holds the email first: read it to him word for word and ask. On his yes use do_it again with the same person and text empty, and it sends exactly that.
 - do_it with kind call rings that person on another line while you two keep talking, and you hear what they said. Board changes happen the moment you use do_it.

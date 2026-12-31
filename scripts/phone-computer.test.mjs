@@ -7,7 +7,7 @@ const js = (s) => ts.transpileModule(s, { compilerOptions: { module: ts.ModuleKi
 const words = await import(`data:text/javascript,${encodeURIComponent(js(read("computer-words.ts")))}`);
 globalThis.__w = words;
 const src = js(read("computer.ts")).replace(/^import .*$/gm, "");
-const { takeComputer } = await import(`data:text/javascript,${encodeURIComponent(`const JORGE_EMAILS=["j@x"];const {computerBrief}=globalThis.__w;\n${src}`)}`);
+const { takeComputer } = await import(`data:text/javascript,${encodeURIComponent(`const JORGE_EMAILS=["j@x"];const {computerBrief,codeOf}=globalThis.__w;\n${src}`)}`);
 
 /** A tiny stand in for the database. */
 function fake({ email = "j@x", on = true, work = [] } = {}) {
@@ -44,10 +44,26 @@ test("work goes to the computer, and nothing starts when it is off", async () =>
   const b = fake({ on: false }), d = await takeComputer(b.admin, ROW, []);
   assert.match(d.brief, /NOT connected/); assert.match(await d.run({ work: "Make the Breen Gantt", yes: false }, 1), /not connected/); assert.equal(b.added.length, 0); d.finish();
 });
+test("two things wait: the yes goes to the one he said yes to", async () => {
+  const w = (id, said) => ({ id, call_id: "c", words: "x", status: "needs_yes", said, session: id, told_at: "x", created_at: new Date().toISOString() });
+  const a = fake({ work: [w("aaaa1", "Send the PDF?"), w("bbbb2", "Save my notes?")] }), c = await takeComputer(a.admin, ROW, []);
+  assert.match(await c.run({ work: "", yes: true, which: "" }, 1), /Which one/); assert.equal(a.added.length, 0);
+  assert.match(await c.run({ work: "", yes: true, which: "bbbb" }, 1), /working/); assert.equal(a.added[0].yes_to, "bbbb2"); c.finish();
+});
+test("heard in the call as news, his next words are the yes, with no second question", async () => {
+  const a = fake(), c = await takeComputer(a.admin, ROW, []);
+  a.work.unshift({ id: "cccc3", call_id: "call1", words: "x", status: "needs_yes", said: "Send it?", session: "s", told_at: "x", created_at: new Date().toISOString() });
+  c.toldNow(["Jorge's computer needs his yes, code cccc. Tell him this and ask one time: Send it?"], 3);
+  assert.match(await c.run({ work: "", yes: true, which: "cccc" }, 3), /NOT YET/); assert.match(await c.run({ work: "", yes: true, which: "cccc" }, 4), /working/); assert.equal(a.added[0].yes_to, "cccc3"); c.finish();
+});
+test("a question he let go an hour ago does not come back", async () => {
+  const a = fake({ work: [{ id: "dddd4", call_id: "c", words: "x", status: "needs_yes", said: "Old one?", session: "s", told_at: "x", created_at: "2020-01-01" }] }), c = await takeComputer(a.admin, ROW, []);
+  assert.doesNotMatch(c.brief, /Old one/); c.finish();
+});
 test("a yes counts only after he heard it and spoke again, one time", async () => {
   const w = { id: "w1", call_id: "call1", words: "Email Ann", status: "needs_yes", said: "Send Ann the email?", session: "s1", told_at: null, created_at: "" };
   const a = fake({ work: [w] }), c = await takeComputer(a.admin, ROW, []);
-  assert.match(c.brief, /waiting for his yes/);
+  assert.match(c.brief, /Waiting for his yes, code w1/);
   assert.match(await c.run({ work: "", yes: true }, 1), /NOT YET/); assert.match(await c.run({ work: "", yes: true }, 1), /NOT YET/); assert.equal(a.added.length, 0);
   assert.match(await c.run({ work: "", yes: true }, 2), /working/); assert.equal(a.added[0].yes_to, "w1"); assert.equal(a.added[0].resume, "s1");
   assert.match(await c.run({ work: "", yes: true }, 3), /Nothing/); assert.equal(a.added.length, 1); c.finish();

@@ -13,7 +13,7 @@ export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"
 const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120, LAST_WORD = 2_500;
 
 export function startLine(o: {
-  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown, heard: number) => Promise<string>; news?: string[]; /** Looks things up, opens pages. Null for a tool that is not its own. */ desk?: (name: string, input: unknown, heard: number) => Promise<string>; maxMs?: number;
+  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown, heard: number) => Promise<string>; news?: string[]; /** News goes to him now, and how many times they have spoken by then. */ toldNow?: (news: string[], heard: number) => void; /** Looks things up, opens pages. Null for a tool that is not its own. */ desk?: (name: string, input: unknown, heard: number) => Promise<string>; maxMs?: number;
   save?: (r: { notes: CallNote[]; turns: Turn[] }) => void; silence?: number; perChar?: number;
 }) {
   const { ws, items, model } = o, perChar = o.perChar ?? PER_CHAR, silence = o.silence ?? SILENCE;
@@ -101,7 +101,8 @@ export function startLine(o: {
       let early = ahead && heard && plainWords(ahead.heard) === plainWords(heard) && ahead.around === before ? ahead : null;
       if (early) { ahead = null; clearTimeout(guessTimer); } else dropGuess();
       const content = early?.content ?? compose(before, heard);
-      o.news?.splice(0);
+      const fresh = o.news?.splice(0) ?? [];
+      if (fresh.length) o.toldNow?.(fresh, turns.filter((t) => t.by === "person").length);
       cutOff = "";
       if (content.length) messages.push({ role: "user", content });
       results = [];
