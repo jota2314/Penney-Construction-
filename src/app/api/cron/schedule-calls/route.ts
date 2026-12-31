@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { pokeBoard } from "@/lib/calls/board";
 import { lookAndCall } from "@/lib/calls/look";
+import { pushCalls } from "@/lib/calls/orders";
 import { answerTexts, textsOn } from "@/lib/calls/texts";
 import { answerOurNumber, phoneMissing, readOurTexts } from "@/lib/calls/twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -26,7 +27,9 @@ export async function GET(request: Request) {
   try {
     const r = await lookAndCall(admin);
     console.log("[calls] look", { skipped: r.skipped ?? null, called: r.called.length, texted: r.texted.length, noPhone: r.noPhone.length, failed: r.failed.length });
-    return NextResponse.json(r);
+    const p = await pushCalls(admin).catch((e) => ({ skipped: e instanceof Error ? e.message.slice(0, 200) : "unknown", called: [] as string[] }));
+    console.log("[calls] push", { skipped: p.skipped ?? null, called: p.called.length });
+    return NextResponse.json({ ...r, pushed: p });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[cron] schedule calls failed:", message);

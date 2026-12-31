@@ -10,7 +10,8 @@ import { workDateAfter } from "@/lib/tomorrow/run";
 import { cameLine, cameOf, canDo, isBoss, isHim } from "./can";
 import { recentCalls, type CallRow } from "./log";
 import { askByText, canText } from "./texts";
-import { callVoice, canEmail, officePeople, reachable, type Reach } from "./look";
+import { callMode, callVoice, canEmail, closeOldCalls, missed, officePeople, reachable, type Reach } from "./look";
+import { openPushes, pushesOf } from "./push";
 import { sendAs } from "./send-as";
 import { brief, briefBoss, checkOrder, emailGate, spokenDay, type CallItem, type CanDo, type Order } from "./talk";
 import { listenFor } from "./main-words";
@@ -235,6 +236,38 @@ export async function studyCall(admin: Admin, id: string): Promise<string> {
   if (!won?.length) return "already called";
   await ring(admin, w, { person_name: him.name }, him.key, `day-${today}`, `Something needs Jorge today: ${first.say}`.slice(0, 300), [], []);
   return "called";
+}
+
+/**
+ * Jorge, 12/31: "Monday through Friday, work hours, until you accomplish it." Rings whoever runs the job about what is still
+ * open on it. One talk a day each, one more try if they miss it. On only while app_settings max_push_calls = on.
+ */
+export async function pushCalls(admin: Admin): Promise<{ skipped?: string; called: string[] }> {
+  const none = (skipped: string) => ({ skipped, called: [] as string[] }), at = new Date(), { hour } = etParts(at), today = todayET(at);
+  if (hour < 8 || hour > 16 || workDateAfter(addDays(today, -1)) !== today) return none("not work hours");
+  const { data: set, error } = await admin.from("app_settings").select("value").eq("key", "max_push_calls").maybeSingle();
+  if (error) throw new Error(error.message);
+  if (set?.value?.trim().toLowerCase() !== "on" || (await callMode(admin)) === "off") return none("off");
+  if (process.env.NODE_ENV !== "production") return none("not here");
+  const all = await openPushes(admin, today);
+  if (!all.length) return none("nothing to push");
+  const [w, rows, stops] = await Promise.all([lookAround(admin), recentCalls(admin, today, 0), admin.from("schedule_calls").select("person_key").eq("outcome", "stop")]);
+  if (stops.error) throw new Error(stops.error.message);
+  await closeOldCalls(admin, rows);
+  const called: string[] = [], jorges = w.people.filter(isHim).flatMap((p) => p.profileId ?? []);
+  for (const who of w.people.filter((p) => isBoss(p) && p.phone && p.profileId)) {
+    const his = isHim(who), mine = pushesOf(all, his ? jorges : [who.profileId!], his), theirs = rows.filter((r) => r.person_key === who.key);
+    if (!mine.length || stops.data?.some((s) => s.person_key === who.key)) continue;
+    if (theirs.some((r) => ["planned", "calling", "talking"].includes(r.status))) continue;
+    const tries = theirs.filter((r) => r.slot.startsWith("push-"));
+    if (tries.some((r) => !missed(r)) || tries.length >= 2 || tries.some((r) => at.getTime() - Date.parse(r.created_at) < 110 * 60_000)) continue;
+    // Jorge already had his morning call.
+    if (his && theirs.some((r) => r.slot.startsWith("day-") && !missed(r))) continue;
+    // The slot can only be used once, so two runs at the same time are one call.
+    try { await ring(admin, w, { person_name: who.name }, who.key, `push-${today}-${tries.length + 1}`, `Still open: ${mine.map((p) => `${p.job}, ${p.goal}`).join("; ")}`.slice(0, 300), [], []); called.push(who.name); }
+    catch (e) { console.error("[calls] push call failed", why(e)); }
+  }
+  return { called };
 }
 
 /** After a call: whatever they asked for that did not go out while they were talking. */

@@ -1,0 +1,103 @@
+import "server-only";
+import { JORGE_EMAILS } from "@/lib/auth/role-access";
+import { sendChangeOrderToClient } from "@/lib/change-orders/service";
+import { addDays, todayET } from "@/lib/sub-portal/et-day";
+import { shortJobName } from "@/lib/subs/sub-digest";
+import type { createAdminClient } from "@/lib/supabase/admin";
+import { workDateAfter } from "@/lib/tomorrow/run";
+import type { CallRow } from "./log";
+import { pushBrief } from "./push-words";
+
+type Admin = ReturnType<typeof createAdminClient>;
+const APP = "https://www.penneyconstruction.build", A_CALL = 3, GIVE_UP = 5;
+export interface Push {
+  id: string; project_id: string; kind: "ask" | "send_change_order"; change_order_id: string | null; goal: string; ask: string; why: string; status: string; answer: string | null; tries: number; next_on: string; created_at: string;
+  job: string; pm: string | null;
+}
+const why = (e: unknown) => (e instanceof Error ? e.message.slice(0, 200) : "unknown");
+const cut = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const save = async (admin: Admin, id: string, fields: Record<string, unknown>, from = "open") => {
+  const { data, error } = await admin.from("max_pushes").update({ ...fields, updated_at: new Date().toISOString() }).eq("id", id).eq("status", from).select("id");
+  if (error) throw new Error(error.message);
+  return !!data?.length;
+};
+
+/** Everything still to push today, each with the job's project manager as the app has it right now. Things that took care of themselves are closed. */
+export async function openPushes(admin: Admin, today: string): Promise<Push[]> {
+  const { data, error } = await admin.from("max_pushes").select("*, projects(name,assigned_pm)").eq("status", "open").lte("next_on", today).order("created_at").limit(60);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []).map((r) => { const p = r.projects as unknown as { name: string; assigned_pm: string | null } | null; return { ...r, job: shortJobName(p?.name ?? "a job"), pm: p?.assigned_pm ?? null } as unknown as Push; });
+  const ids = rows.flatMap((r) => (r.kind === "send_change_order" && r.change_order_id ? [r.change_order_id] : []));
+  if (!ids.length) return rows;
+  const { data: cos, error: e } = await admin.from("change_orders").select("id,project_id,status,sent_to_client_at").in("id", ids);
+  if (e) throw new Error(e.message);
+  const out: Push[] = [];
+  for (const r of rows) {
+    if (r.kind !== "send_change_order") { out.push(r); continue; }
+    const co = (cos ?? []).find((c) => c.id === r.change_order_id && c.project_id === r.project_id);
+    if (co?.status === "draft" && !co.sent_to_client_at) out.push(r);
+    else await save(admin, r.id, { status: co ? "done" : "dropped", answer: co ? "It was already sent." : "The change order is gone." });
+  }
+  return out;
+}
+/** His own jobs only. A job with no project manager is Jorge's. */
+export const pushesOf = (all: Push[], profileIds: string[], isJorge: boolean) => all.filter((p) => (p.pm ? profileIds.includes(p.pm) : isJorge)).slice(0, A_CALL);
+
+/** What this person has open, for the call that is on now. Only for the four who run jobs, on a phone we know is theirs. */
+export async function takePushes(admin: Admin, row: CallRow) {
+  const can = row.can_do, me = can?.profileId;
+  if (!can?.sure || can.lookOnly || !me) return undefined;
+  const { data: p, error } = await admin.from("profiles").select("id,email,full_name,role").eq("id", me).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!p?.email || p.role === "field") return undefined;
+  const his = JORGE_EMAILS.includes((p.email as string).toLowerCase());
+  const ids = his ? ((await admin.from("profiles").select("id").in("email", JORGE_EMAILS)).data ?? []).map((x) => x.id as string).concat(me) : [me];
+  const today = todayET(), mine = pushesOf(await openPushes(admin, today), ids, his);
+  if (!mine.length) return undefined;
+  const settled = new Set<string>(), calling = row.slot.startsWith("push-");
+  // On a call he made, the first thing they say only answers "can you talk".
+  let heardBy = row.slot.startsWith("in-") ? 0 : 1;
+  return {
+    jobs: mine.map((x) => x.job),
+    brief: pushBrief(can.name, mine, calling),
+    async run(input: unknown, heard: number): Promise<string> {
+      const i = (input ?? {}) as Record<string, unknown>, push = mine[Number(String(i.code ?? "").replace(/\D/g, "")) - 1], said = cut(i.said, 300);
+      if (!push) return "No such code. Use one from the list.";
+      if (settled.has(push.id)) return "That one is already settled. Go on.";
+      try {
+        const close = async (fields: Record<string, unknown>, answer: string) => { if (!(await save(admin, push.id, { ...fields, call_id: row.id }))) return "Somebody settled that one just now. Go on."; settled.add(push.id); return answer; };
+        if (i.answer === "send") {
+          if (push.kind !== "send_change_order") return "This one is not a change order. Do it with your other tools, then use push again with answer started or handled.";
+          if (heard <= heardBy) return "NOT SENT. Ask about this one first, by itself, and wait for the yes.";
+          if (process.env.NODE_ENV !== "production") return "NOT SENT. Only the live app sends.";
+          // Taken before it goes out, so it can never go out twice.
+          if (!(await save(admin, push.id, { status: "sending", call_id: row.id }))) return "Somebody settled that one just now. Go on.";
+          heardBy = heard;
+          try {
+            const r = await sendChangeOrderToClient(admin, { profileId: p.id as string, name: (p.full_name as string | null) ?? can.name, email: p.email as string }, push.change_order_id!, APP);
+            settled.add(push.id);
+            await save(admin, push.id, { status: "done", answer: `Sent to ${r.to} on ${can.name}'s yes.` }, "sending").catch((e) => console.error("[calls] push sent but not closed", why(e)));
+            return `SENT to the client from ${can.name}'s own email, with the PDF and the link to sign. Say so in a few words.`;
+          } catch (e) {
+            // It may have left before it broke, so he does not try it again by himself.
+            settled.add(push.id);
+            await save(admin, push.id, { status: "stuck", answer: `Sending failed: ${why(e)}` }, "sending").catch(() => {});
+            return `NOT SENT, as far as I can tell: ${why(e)}. Say so straight, and that Jorge will hear about it. Don't try again.`;
+          }
+        }
+        if (i.answer === "handled") return await close({ status: "done", answer: said || "They said it is handled." }, "Closed. Thank them in a few words.");
+        if (i.answer === "no") return await close({ status: "no", answer: said || "They said no." }, "Dropped. Don't push it any more.");
+        if (i.answer === "later" || i.answer === "started") {
+          const next = workDateAfter(today), day = String(i.day ?? ""), on = /^\d{4}-\d{2}-\d{2}$/.test(day) && day > today && day <= addDays(today, 60) ? day : next;
+          return await close({ next_on: on, answer: said || null, tries: 0 }, `Written down. You'll check on it ${on}.`);
+        }
+        return "answer must be send, handled, started, later or no.";
+      } catch (e) { console.error("[calls] push", why(e)); return "That did not work, something broke on our end. Tell them straight and go on."; }
+    },
+    /** What nobody answered comes back the next work day. After a few of those, Jorge hears it is stuck. */
+    async finish(missedThem: boolean) {
+      if (!calling || missedThem) return;
+      for (const x of mine) if (!settled.has(x.id)) await save(admin, x.id, x.tries + 1 >= GIVE_UP ? { status: "stuck", tries: x.tries + 1, call_id: row.id } : { tries: x.tries + 1, next_on: workDateAfter(today), call_id: row.id });
+    },
+  };
+}

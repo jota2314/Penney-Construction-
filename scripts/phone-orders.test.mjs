@@ -32,6 +32,7 @@ function world(o = {}) {
   };
   const people = [VIC, OTTO, HOWIE], canFile = src("can", (n) => ({ "server-only": {}, "@/lib/auth/role-access": { JORGE_EMAILS: [] }, "@/lib/subs/sub-digest": {}, "./talk": talk }[n]));
   const mods = {
+    "./push": {},
     "server-only": {}, "@/lib/board/crew-board-data": {}, "@/lib/board/crew-colors": {}, "@/lib/schedule/revalidate": {},
     "@/lib/sub-portal/et-day": { todayET: () => "2027-01-04", addDays: (d, n) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10), etParts: () => ({ hour: o.hour ?? 10 }), etTimeLabel: () => "10:00 AM" },
     "@/lib/tomorrow/plan": {}, "@/lib/tomorrow/propose": { planContext: async () => ({ jobs: [{ ref: "J1", p: { id: "p1" } }] }) }, "@/lib/tomorrow/run": { workDateAfter: (d) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10) },

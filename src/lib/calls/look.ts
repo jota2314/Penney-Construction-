@@ -36,7 +36,7 @@ const RING_KEY = "schedule_calls_ring_jorge";
 const MOST_AT_ONCE = 8, ITEMS_A_CALL = 3;
 const TRIES_A_DAY = 2, MISSED_GAP_MS = 110 * 60_000;
 /** Nobody talked to us: no answer, a machine, a bad time, or a line that dropped before they said anything we could use. */
-const missed = (r: CallRow) => r.status === "no_answer" || r.status === "failed" || ["voicemail", "silent", "failed", "busy"].includes(r.outcome ?? "") || (r.outcome === "hung_up" && !r.notes.length);
+export const missed = (r: CallRow) => r.status === "no_answer" || r.status === "failed" || ["voicemail", "silent", "failed", "busy"].includes(r.outcome ?? "") || (r.outcome === "hung_up" && !r.notes.length);
 /** The jobs somebody already gave us an answer on, "I don't know" included. */
 const answeredOn = (r: CallRow): string[] => missed(r) ? [] : ["settled", "refused"].includes(r.outcome ?? "") ? [...r.items, ...r.notes].flatMap((x) => x.projectId ?? []) : r.notes.flatMap((n) => n.projectId ?? []);
 const MODEL = "claude-sonnet-5-6";

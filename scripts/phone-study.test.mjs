@@ -11,7 +11,7 @@ function world(o = {}) {
   process.env.NODE_ENV = o.env ?? "production";
   const him = { key: "employee:j", name: "Jorge B", role: "office", phone: "+19785550100", email: "j@x" }, rung = [], studies = [S(o.study)], calls = [...(o.calls ?? [])];
   const from = (name) => {
-    const f = []; let op, body, one = false; const rows = { max_study: studies, schedule_calls: calls, app_settings: o.off ? [{ key: "max_morning_call", value: "off" }] : [] }[name];
+    const f = []; let op, body, one = false; const rows = { max_pushes: o.pushes ?? [], max_study: studies, schedule_calls: calls, app_settings: o.off ? [{ key: "max_morning_call", value: "off" }] : [] }[name];
     const run = () => { if (op === "insert") { const r = { id: "c1", ...body }; calls.push(r); return { data: r, error: null }; } const hit = rows.filter((r) => f.every((x) => x(r))); if (op === "update") hit.forEach((r) => Object.assign(r, body)); return { data: structuredClone(one ? hit[0] ?? null : hit), error: null }; };
     const q = { select: () => q, insert: (b) => (op = "insert", body = b, q), update: (b) => (op = "update", body = b, q), eq: (k, v) => (f.push((r) => r[k] === v), q), neq: (k, v) => (f.push((r) => r[k] !== v), q), is: (k, v) => (f.push((r) => (r[k] ?? null) === v), q), in: (k, v) => (f.push((r) => v.includes(r[k])), q), gte: (k, v) => (f.push((r) => r[k] >= v), q), order: () => q, limit: () => q, single: () => (one = true, q), maybeSingle: () => (one = true, q), then: (a, b) => Promise.resolve().then(run).then(a, b) };
     return q;
@@ -43,6 +43,11 @@ test("he brings up what he found, and not again what they already talked about",
   const told = await study.studyFor(world({ calls: [call("agent", "The Breen steel goes in today.")] }).admin, ["employee:j"], "me", now);
   assert.deepEqual(told.told, ["The Breen steel has to be ordered today."]); assert.match(study.studyBrief(told).split("already talked")[1], /Breen steel/);
   assert.deepEqual((await study.studyFor(world({ calls: [call("person", "What about Breen?")] }).admin, ["employee:j"], "me", now)).told, []);
+});
+test("Jorge hears what is being pushed, and a stuck one, by who runs the job", async () => {
+  const p = (status, goal, o = {}) => ({ status, goal, tries: 0, answer: null, updated_at: "2027-01-04T10:00:00Z", projects: { name: "Rand Kitchen", pm: { full_name: "Howie C" } }, ...o });
+  const t = study.studyBrief(await study.studyFor(world({ pushes: [p("open", "Send change order 7.", { tries: 2 }), p("stuck", "Order steel."), p("sending", "Send change order 8."), p("dropped", "Old thing.")] }).admin, [], "me", Date.parse("2027-01-04T15:00:00Z")));
+  assert.match(t, /Rand Kitchen, Howie: Send change order 7\. Asked 2 times/); assert.match(t, /Order steel\. STUCK/); assert.match(t, /change order 8\. It was going out when the call broke/); assert.doesNotMatch(t, /Old thing/);
 });
 test("an old study is not news, and the opening is the thing itself", async () => {
   assert.equal(await study.studyFor(world().admin, [], "me", Date.parse("2027-01-12T15:00:00Z")), null);
