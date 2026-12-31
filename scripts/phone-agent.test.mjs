@@ -75,7 +75,7 @@ test("the time cap says goodbye", async () => {
   const c = call([], { maxMs: 20 }); await c.line.finished; assert.match(c.said(), /got to run/);
 });
 test("every opening says it is an AI and that the call is transcribed", () => {
-  assert.match(opening("Vic", DAY, null), /AI/); assert.match(opening("Vic", DAY, null), /transcribed/); assert.match(opening("Vic", DAY, null), /Monday/);
+  assert.match(opening("Vic", DAY), /AI/); assert.match(opening("Vic", DAY), /transcribed/); assert.match(opening("Vic", DAY), /Monday/);
 });
 test("the evidence line keeps doubt and needs", () => {
   const l = noteLine({ projectId: "p1", job: "A", day: DAY, coming: "maybe", time: "", crew: null, work: "", needs: "panel by Friday", words: "if the panel shows" }, "Vic", "2026-12-31 2:10 PM");
@@ -104,4 +104,19 @@ test("its own voice off a speaker is not an answer", async () => {
   c.line.heard("Yes we are on"); await wait(5); c.line.interrupted("If Ned can't make it"); c.line.heard("If Ned can't make it,");
   const r = await c.line.finished; assert.equal(r.turns.filter((t) => t.by === "person").length, 1);
   assert.match(c.asked[1].at(-1).content[0].text, /your own voice/); assert.equal(c.sent.filter((m) => m.token).at(-1).interruptible, false);
+});
+
+test("it starts answering before the line is sure they finished, once", async () => {
+  const c = call([[text("Tuesday, perfect.")], [text("Bye."), end()]]);
+  c.line.heard("Hello?"); await wait(5);
+  c.line.talking("Tuesday at eight"); await wait(140); assert.equal(c.asked.length, 2); const before = c.sent.length;
+  c.line.heard("Tuesday at eight."); const r = await c.line.finished;
+  assert.equal(c.asked.length, 2); assert.ok(c.sent.length > before); assert.equal(r.outcome, "settled");
+});
+test("a wrong guess is thrown away and never heard", async () => {
+  const c = call([[text("Hi.")], [text("WRONG")], [text("No Tuesday then. Bye."), end()]]);
+  c.line.heard("Hello?"); await wait(5);
+  c.line.talking("Tuesday"); await wait(140); c.line.heard("Tuesday is no good");
+  await c.line.finished; assert.doesNotMatch(c.said(), /WRONG/); assert.match(c.said(), /No Tuesday/);
+  assert.equal(c.asked[2].at(-1).content.at(-1).text, "Tuesday is no good");
 });

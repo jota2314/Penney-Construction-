@@ -29,7 +29,7 @@ function claude(model, system, prompt, effort) {
   });
 }
 async function run(name) {
-  const [who, role, items, persona] = CASES[name], hello = opening(who, workDate, role === "sub" ? "Hablo español también." : null);
+  const [who, role, items, persona] = CASES[name], hello = opening(who, workDate);
   const system = `${TALKER}\n\n${brief({ name: who, role, today, workDate, now: "1:15 PM", items, days, noPhone: ["Hank"] })}${FORMAT}`;
   let line, turnsLeft = 9;
   const said = [`AGENT: ${hello}`];
@@ -40,7 +40,7 @@ async function run(name) {
   };
   const model = async (messages, onText) => {
     const show = messages.map((m) => `${m.role === "user" ? "THEM" : "YOU"}: ${typeof m.content === "string" ? m.content : m.content.map((b) => b.text ?? (b.type === "tool_use" ? `TOOL ${JSON.stringify({ name: b.name, input: b.input })}` : `[tool said: ${b.content}]`)).join("\n")}`).join("\n");
-    const r = await claude("claude-sonnet-5-6", system, `${show}\n\nYour turn.`, "low"); times.push(r.ms);
+    const r = await claude(process.env.TALK_MODEL ?? "claude-haiku-5-5", system, `${show}\n\nYour turn.`, "low"); times.push(r.ms);
     const words = r.text.split("\n").filter((l) => !l.startsWith("TOOL ")).join(" ").trim();
     const blocks = [...(words ? [{ type: "text", text: words }] : []), ...r.text.split("\n").filter((l) => l.startsWith("TOOL ")).map((l) => ({ type: "tool_use", id: String(Math.random()), ...JSON.parse(l.slice(5)) }))];
     if (words) { onText(words); said.push(`AGENT: ${words}`); }

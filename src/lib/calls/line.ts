@@ -1,4 +1,4 @@
-import { addNote, CALL_911, checkNote, isEcho, phoneRobot, screenerLine, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
+import { addNote, CALL_911, checkNote, isEcho, phoneRobot, plainWords, screenerLine, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
 
 /**
  * One live conversation: words in from the phone, Claude's words out as they
@@ -10,7 +10,7 @@ export type Model = (messages: Message[], onText: (t: string) => void, signal: A
 export interface Socket { send(data: string): void; close(code?: number): void }
 export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"; notes: CallNote[]; turns: Turn[]; trouble: string[]; waits: number[] }
 
-const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000;
+const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120;
 
 export function startLine(o: {
   ws: Socket; items: CallItem[]; hello: string; name?: string; model: Model; maxMs?: number;
@@ -22,8 +22,12 @@ export function startLine(o: {
   let notes: CallNote[] = [], outcome: LineResult["outcome"] | null = null, closed = false, ending = false;
   let results: Record<string, unknown>[] = [], cutOff = "";
   const pending: string[] = [];
+  /** Claude started on what they seem to be saying, before the phone line is sure they finished. */
+  let ahead: { heard: string; around: string; content: Message["content"]; control: AbortController; words: string[]; sink: ((t: string) => void) | null; blocks: Promise<Block[]> } | null = null;
+  let guessTimer: ReturnType<typeof setTimeout> | undefined;
   /** A phone answered for them, no person yet. Their echo, once heard, means nothing cuts in any more. */
   let screened = false, person = false, echo = false, lastSaid = "";
+  let busy = false;
   let running: AbortController | null = null, speakingUntil = 0, quiet = 0, timer: ReturnType<typeof setTimeout> | undefined;
   const startedAt = Date.now();
   let done!: (r: LineResult) => void;
@@ -31,7 +35,7 @@ export function startLine(o: {
 
   const out = (m: object) => { if (!closed) ws.send(JSON.stringify(m)); };
   const played = (t: string) => { speakingUntil = Math.max(speakingUntil, Date.now()) + t.length * perChar; };
-  const finish = () => { if (closed) return; closed = true; clearTimeout(timer); clearTimeout(cap); running?.abort(); done({ outcome: outcome ?? "hung_up", notes, turns, trouble, waits }); };
+  const finish = () => { if (closed) return; closed = true; clearTimeout(timer); clearTimeout(cap); dropGuess(); running?.abort(); done({ outcome: outcome ?? "hung_up", notes, turns, trouble, waits }); };
   const hangUp = (why: LineResult["outcome"]) => {
     if (ending) return;
     ending = true; outcome = why; clearTimeout(timer);
@@ -50,15 +54,37 @@ export function startLine(o: {
     }, Math.max(0, speakingUntil - Date.now()) + (screened && !person ? SCREEN_WAIT * Math.min(1, silence / SILENCE) : silence));
   };
 
+  const dropGuess = () => { clearTimeout(guessTimer); ahead?.control.abort(); ahead = null; };
+  const around = () => [cutOff && `(They cut in. All they heard of your last words was: "${cutOff}")`, Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.)" : ""].filter(Boolean).join(" ");
+  const compose = (before: string, heard: string): Record<string, unknown>[] => {
+    const text = [before, heard].filter(Boolean).join(" ").trim();
+    return [...results, ...(text ? [{ type: "text", text }] : [])];
+  };
+  const guess = (said: string) => {
+    if (!person || busy || ending || closed || pending.length || (ahead && plainWords(ahead.heard) === plainWords(said))) return;
+    dropGuess();
+    guessTimer = setTimeout(() => {
+      if (busy || ending || closed || isEcho(said, lastSaid, !!cutOff)) return;
+      const control = new AbortController(), before = around(), content = compose(before, said);
+      const g: NonNullable<typeof ahead> = { heard: said, around: before, content, control, words: [], sink: null, blocks: Promise.resolve([]) };
+      g.blocks = model([...messages, { role: "user", content }], (t) => (g.sink ? g.sink(t) : void g.words.push(t)), control.signal);
+      g.blocks.catch(() => {});
+      ahead = g;
+    }, GUESS_AFTER);
+  };
+
   async function reply() {
     while (!closed && !ending) {
       const heard = pending.splice(0).join(" ");
-      const minutes = Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.) " : "";
-      const text = [cutOff && `(They cut in. All they heard of your last words was: "${cutOff}")`, minutes, heard].filter(Boolean).join(" ").trim();
+      const before = around();
+      // Same words as the head start: that answer is already on its way.
+      let early = ahead && heard && plainWords(ahead.heard) === plainWords(heard) && ahead.around === before ? ahead : null;
+      if (early) { ahead = null; clearTimeout(guessTimer); } else dropGuess();
+      const content = early?.content ?? compose(before, heard);
       cutOff = "";
-      if (results.length || text) messages.push({ role: "user", content: [...results, ...(text ? [{ type: "text", text }] : [])] });
+      if (content.length) messages.push({ role: "user", content });
       results = [];
-      const heardAt = Date.now(), control = new AbortController();
+      const heardAt = Date.now(), control = early?.control ?? new AbortController();
       running = control;
       let spoken = "", blocks: Block[] | null = null;
       const onText = (t: string) => {
@@ -67,7 +93,10 @@ export function startLine(o: {
         spoken += t; lastSaid = spoken; played(t); out({ type: "text", token: t, last: false, interruptible: !echo });
       };
       for (let tries = 0; tries < 2 && !blocks; tries++) {
-        try { blocks = await model(messages, onText, control.signal); }
+        try {
+          if (early) { const g = early; early = null; g.sink = onText; for (const w of g.words) onText(w); blocks = await g.blocks; }
+          else blocks = await model(messages, onText, control.signal);
+        }
         catch (e) {
           if (control.signal.aborted || closed) break;
           trouble.push(e instanceof Error ? e.message.slice(0, 160) : "unknown");
@@ -112,7 +141,6 @@ export function startLine(o: {
   messages.push({ role: "assistant", content: o.hello });
   listen();
 
-  let busy = false;
   const go = async () => { if (busy) return; busy = true; try { await reply(); } catch (e) { trouble.push(e instanceof Error ? e.message.slice(0, 160) : "unknown"); hangUp("failed"); } finally { busy = false; } if (pending.length && !ending && !closed) void go(); };
   return {
     finished,
@@ -145,6 +173,6 @@ export function startLine(o: {
       pending.push(t); running?.abort(); void go();
     },
     /** They are talking right now. */
-    talking() { if (!ending && !busy) listen(); },
+    talking(soFar = "") { if (ending || busy) return; listen(); if (soFar.trim()) guess(soFar.trim().slice(0, 1500)); },
   };
 }

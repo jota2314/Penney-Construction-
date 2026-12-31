@@ -8,7 +8,7 @@ import { opening, TALKER, TOOLS } from "./talk";
 import { TALK_SECONDS } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
-const MODEL = "claude-sonnet-5-6", BACKUP = "claude-haiku-5-5";
+const MODEL = "claude-haiku-5-5", BACKUP = "claude-sonnet-5-6";
 
 /** Take the call that was planned under this id. Each one can be taken once. */
 export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: string) {
@@ -26,6 +26,8 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
     try {
       const stream = client.messages.stream({
         model: name, max_tokens: 1500, output_config: { effort: "low" }, tools: TOOLS as Anthropic.Tool[],
+        // Nothing before the first word. The backup always thinks a little and takes no setting for it.
+        ...(name === MODEL ? { thinking: { type: "disabled" as const } } : {}),
         system: [{ type: "text", text: TALKER }, { type: "text", text: row.brief, cache_control: { type: "ephemeral" } }],
         messages: messages as Anthropic.MessageParam[],
       }, { signal, maxRetries: 0, timeout: 15_000 });
@@ -40,13 +42,19 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
       throw e;
     }
   };
+  // While the opening plays, get the connection and the instructions ready so the first answer is quick too.
+  void client.messages.create({
+    model: MODEL, max_tokens: 1, output_config: { effort: "low" }, thinking: { type: "disabled" }, tools: TOOLS as Anthropic.Tool[],
+    system: [{ type: "text", text: TALKER }, { type: "text", text: row.brief, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: "Hi" }],
+  }, { maxRetries: 0, timeout: 8000 }).catch(() => {});
   const update = async (fields: Record<string, unknown>) => {
     const { error: e } = await admin.from("schedule_calls").update({ ...fields, updated_at: new Date().toISOString() }).eq("id", row.id);
     if (e) console.error("[calls] save failed", e.message);
   };
   const line = startLine({
     ws, items: row.items, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
-    hello: opening(row.person_name.split(/\s+/)[0], row.work_date, row.role === "sub" ? "Hablo español también." : null),
+    hello: opening(row.person_name.split(/\s+/)[0], row.work_date),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });
   const saved = line.finished.then(async (r) => {

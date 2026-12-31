@@ -23,7 +23,7 @@ export async function GET(request: Request) {
     ws.on("message", (data: WebSocketData) => {
       let m: Record<string, unknown>;
       try { m = JSON.parse(data.toString()); } catch { return; }
-      if (m.type === "prompt") return m.last === false ? call?.line.talking() : call?.line.heard(String(m.voicePrompt ?? ""));
+      if (m.type === "prompt") return m.last === false ? call?.line.talking(String(m.voicePrompt ?? "")) : call?.line.heard(String(m.voicePrompt ?? ""));
       if (m.type === "interrupt") return call?.line.interrupted(String(m.utteranceUntilInterrupt ?? ""));
       if (m.type === "error") return console.error("[calls] Twilio:", String(m.description ?? "").replace(/\d{4,}/g, "#").slice(0, 200));
       if (m.type !== "setup" || started) return;
