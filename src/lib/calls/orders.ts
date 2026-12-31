@@ -7,7 +7,7 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { tidy, withoutMoney, WORK_MAX } from "@/lib/tomorrow/plan";
 import { planContext } from "@/lib/tomorrow/propose";
 import { workDateAfter } from "@/lib/tomorrow/run";
-import { cameLine, cameOf, canDo, isBoss } from "./can";
+import { cameLine, cameOf, canDo, isBoss, isHim } from "./can";
 import { recentCalls, type CallRow } from "./log";
 import { askByText, canText } from "./texts";
 import { callVoice, canEmail, officePeople, reachable, type Reach } from "./look";
@@ -77,7 +77,7 @@ async function lookAround(admin: Admin): Promise<World> {
 }
 
 /** Ring somebody because this caller asked. Gives back the new call's id. */
-async function ring(admin: Admin, w: World, r: CallRow, key: string, slot: string, why: string, items: CallItem[], confirm?: string[]): Promise<string> {
+async function ring(admin: Admin, w: World, r: Pick<CallRow, "person_name">, key: string, slot: string, why: string, items: CallItem[], confirm?: string[]): Promise<string> {
   const who = w.people.find((p) => p.key === key), from = r.person_name.split(/\s+/)[0];
   if (!who?.phone) throw new Error("No number on file");
   const boss = isBoss(who) ? canDo(w.ctx, w.people, who, true, await canText(admin, w.people)) : null;
@@ -211,6 +211,29 @@ export async function computerCallBack(admin: Admin, id: string): Promise<string
   if (process.env.NODE_ENV !== "production") return "not here";
   // The slot can only be used once, so a second knock never rings him twice.
   await ring(admin, await lookAround(admin), r, r.person_key, `pc-${work.id}`, "His computer finished what he asked for.", [], []);
+  return "called";
+}
+
+/** Max studied the business and something can't wait: ring Jorge, one time that day, on a work day. Off with app_settings max_morning_call = off. */
+export async function studyCall(admin: Admin, id: string): Promise<string> {
+  const { data: s, error } = await admin.from("max_study").select("id,day,status,today,ended_at,called_at").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  const today = todayET(), first = (s?.today as { say: string; urgent?: boolean }[] | undefined)?.[0];
+  if (!s || s.status !== "done" || s.day !== today || s.called_at || !first?.urgent) return "nothing to call about";
+  const { hour } = etParts(new Date());
+  if (hour < OPEN || hour >= 12 || workDateAfter(addDays(today, -1)) !== today) return "not the time to call";
+  const { data: set, error: e } = await admin.from("app_settings").select("value").eq("key", "max_morning_call").maybeSingle();
+  if (e) throw new Error(e.message);
+  if (set?.value?.trim().toLowerCase() === "off") return "he turned it off";
+  const w = await lookAround(admin), him = w.people.find(isHim), rows = await recentCalls(admin, today, 0);
+  if (!him?.phone) return "no number for him";
+  // They already talked this morning: he brings it up there.
+  if (rows.some((x) => x.person_key === him.key && Date.parse(x.created_at) > Date.parse(s.ended_at as string))) return "they already talked";
+  if (process.env.NODE_ENV !== "production") return "not here";
+  const { data: won, error: claim } = await admin.from("max_study").update({ called_at: new Date().toISOString() }).eq("id", id).is("called_at", null).select("id");
+  if (claim) throw new Error(claim.message);
+  if (!won?.length) return "already called";
+  await ring(admin, w, { person_name: him.name }, him.key, `day-${today}`, `Something needs Jorge today: ${first.say}`.slice(0, 300), [], []);
   return "called";
 }
 
