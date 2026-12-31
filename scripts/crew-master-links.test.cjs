@@ -34,7 +34,7 @@ function fixture() {
     gte(key, value) { this.filters.push(row => row[key] >= value); return this; }
     contains(key, values) { this.filters.push(row => values.every(value => row[key]?.includes(value))); return this; }
     in(key, values) { this.filters.push(row => values.includes(row[key])); return this; }
-    or(expression) { const parts = expression.split(',').map(part => part.split('.')); this.filters.push(row => parts.some(([key, op, value]) => op === 'eq' && row[key] === value)); return this; }
+    or(expression) { const parts = expression.match(/and\([^)]*\)|[^,]+/g).map(part => part.replace(/^and\(|\)$/g, '').split(',').map(p => p.split('.'))); this.filters.push(row => parts.some(all => all.every(([key, op, value]) => op === 'eq' && row[key] === value))); return this; }
     order() { return this; }
     update(value) { this.mode = 'update'; this.value = value; return this; }
     insert(value) { this.mode = 'insert'; this.value = value; return this; }
@@ -143,4 +143,45 @@ test('clipboard retains the parent identity and selector offers optional deferre
   const { CrewMasterPhasePicker } = load(path.resolve('src/components/board/crew-master-phase-picker.tsx'), { '@/lib/actions/crew-board': {} });
   const html = renderToStaticMarkup(React.createElement(CrewMasterPhasePicker, { projectId: 'job', value: 'master', onChange() {} }));
   assert.match(html, /Master schedule task \(optional\)/); assert.match(html, /Link later in Schedule review/); assert.match(html, /Current linked task/);
+});
+
+const plan = (f, o = {}) => f.phase({ phase_scope: 'daily', name: 'Wayne + John, Mon to Wed', is_confirmed: false, assigned_employee_ids: [f.person], ...o });
+const on = (f, date, who = f.person) => f.tables.schedule_phases.filter(r => r.phase_scope === 'daily' && r.assigned_employee_ids.includes(who) && r.start_date <= date && r.end_date >= date);
+
+test('a day of the weekly plan moves; the other days and the other person stay', async () => {
+  const f = fixture(), mate = randomUUID(); plan(f, { assigned_employee_ids: [f.person, mate] });
+  f.crew({ start_date: '2026-10-20', end_date: '2026-10-20' });
+  const id = on(f, '2026-10-20').find(r => r.event_type === 'crew').id;
+  const r = await f.action.moveCrewAssignment({ phaseId: id, fromKind: 'employee', fromId: f.person, fromDate: '2026-10-20', toKind: 'employee', toId: f.person, toDate: '2026-10-23' });
+  assert.equal(r.error, null);
+  assert.deepEqual(['19', '20', '21', '23'].map(d => on(f, `2026-10-${d}`).length), [1, 0, 1, 1]);
+  for (const d of ['19', '20', '21']) assert.equal(on(f, `2026-10-${d}`, mate).length, 1);
+});
+
+test('confirming a day replaces the plan for that day only, and never brings back a cleared one', async () => {
+  const f = fixture(), mate = randomUUID(); plan(f, { assigned_employee_ids: [f.person, mate] });
+  const ask = { date: '2026-10-20', days: [{ personKind: 'employee', personId: f.person, projectId: f.job, task: '' }] };
+  let r = await f.action.confirmCrewDay(ask);
+  assert.equal(r.error, null); assert.equal(r.count, 1);
+  assert.deepEqual(on(f, '2026-10-20').map(x => [x.is_confirmed, x.name]), [[true, 'Kitchen']]);
+  assert.equal(on(f, '2026-10-19')[0].is_confirmed, false); assert.equal(on(f, '2026-10-20', mate)[0].is_confirmed, false);
+  assert.equal((await f.action.confirmCrewDay(ask)).count, 0);
+  await f.action.clearCrewJobDay({ personKind: 'employee', personId: f.person, date: '2026-10-20', projectId: f.job });
+  assert.equal((await f.action.confirmCrewDay(ask)).count, 0); assert.equal(on(f, '2026-10-20').length, 0);
+  f.setRole('field'); assert.equal((await f.action.confirmCrewDay(ask)).error, 'Not allowed');
+});
+
+test('a step in the job schedule never moves or clears from the board', async () => {
+  const f = fixture(), step = f.phase({ assigned_employee_ids: [f.person] }), before = clone(step);
+  const r = await f.action.moveCrewAssignment({ phaseId: step.id, fromKind: 'employee', fromId: f.person, fromDate: '2026-10-20', toKind: 'employee', toId: f.person, toDate: '2026-10-23' });
+  assert.match(r.error, /own schedule/);
+  await f.action.clearCrewCells({ cells: [{ personKind: 'employee', personId: f.person, date: '2026-10-20' }] });
+  assert.deepEqual(clone(f.tables.schedule_phases.find(p => p.id === step.id)), before); assert.equal(f.writes.length, 0);
+});
+
+test('changing the job on a day clears both plans behind it', async () => {
+  const f = fixture(); plan(f, { start_date: '2026-10-20', end_date: '2026-10-20' });
+  const crew = f.crew({ start_date: '2026-10-20', end_date: '2026-10-20' });
+  assert.equal((await f.action.setCrewAssignment({ ...f.input, projectId: f.otherJob, scope: 'Tile', replacePhaseId: crew.id })).error, null);
+  assert.deepEqual(on(f, '2026-10-20').map(r => r.project_id), [f.otherJob]);
 });

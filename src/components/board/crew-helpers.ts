@@ -22,9 +22,9 @@ export function clipFrom(cell: CrewCell): CrewClip | null {
   };
 }
 
-/** A chip moves only when this board owns it outright; everything else copies. */
+/** Day plans move. A step of the job's own schedule is changed on the job. */
 export function movable(cell: CrewCell) {
-  return cell.source === "board" && !cell.shared;
+  return cell.source === "board";
 }
 
 /** "Jackling Project" → "Jackling": the generic tail costs a chip its name. */

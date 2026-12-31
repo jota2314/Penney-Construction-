@@ -94,6 +94,9 @@ export function BoardAgent({ source = getAgentNow }: { source?: typeof getAgentN
     window.addEventListener("resize", later);
     const watch = new ResizeObserver(later);
     if (desk.current) watch.observe(desk.current);
+    // Buttons above him load late and push his desk down.
+    const above = desk.current?.closest("section")?.previousElementSibling;
+    if (above) watch.observe(above);
     return () => { cancelAnimationFrame(frame); window.removeEventListener("scroll", later, true); window.removeEventListener("resize", later); watch.disconnect(); };
   }, [stop, now, open]);
 
@@ -109,7 +112,7 @@ export function BoardAgent({ source = getAgentNow }: { source?: typeof getAgentN
   const call = now.live.find((c) => !c.ringing) ?? now.live[0], last = now.did[0];
   const status = call
     ? `${call.ringing ? (call.calledIn ? "Picking up for" : "Calling") : "On the phone with"} ${call.name}${call.jobs.length ? ` about ${call.jobs.join(", ")}` : ""}`
-    : now.looking ? "Going over every job" : now.mode === "off" ? "Off" : `Next round ${now.next.date === now.today ? "" : `${dayWord(now.next.date)} `}at ${hourWord(now.next.hour)}`;
+    : now.looking ? "Going over every job" : now.mode === "off" ? "Off" : `Max checks again ${now.next.date === now.today ? "" : `${dayWord(now.next.date)} `}at ${hourWord(now.next.hour)}`;
   const more = now.live.length - 1, cords = now.people.length > 0 && (open || now.live.length > 0), out = !!stop && stop.kind !== "phone";
 
   return (

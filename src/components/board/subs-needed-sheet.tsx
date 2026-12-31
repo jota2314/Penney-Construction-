@@ -40,18 +40,13 @@ const noopSubscribe = () => () => {};
 
 function chipLabel(s: SubsNeededSummary): string {
   if (s.jobsWithNobody > 0) {
-    return `${s.jobsWithNobody} upcoming job${s.jobsWithNobody === 1 ? " has" : "s have"} nobody`;
+    return `${s.jobsWithNobody} job${s.jobsWithNobody === 1 ? " needs" : "s need"} somebody`;
   }
-  return `Subs needed · ${s.total}`;
+  return s.unscheduled > 0 ? "Sub here, not on the schedule" : `Confirm ${s.penciled} sub${s.penciled === 1 ? "" : "s"}`;
 }
 
 function chipTitle(s: SubsNeededSummary): string {
-  const parts = [
-    `${s.nobody} phase${s.nobody === 1 ? "" : "s"} in the next 14 days with nobody on ${s.nobody === 1 ? "it" : "them"}`,
-    `${s.penciled} penciled-in sub${s.penciled === 1 ? "" : "s"} starting within 7 days`,
-    `${s.unscheduled} sub${s.unscheduled === 1 ? "" : "s"} on site today but not on the schedule`,
-  ];
-  return parts.join(" · ");
+  return `Work in the next 2 weeks with nobody picked for it: ${s.nobody}. Tap to pick who does it.`;
 }
 
 /** Self-fetching header chip; renders nothing when there's nothing to do. */
@@ -192,14 +187,14 @@ export function SubsNeededSheet({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Subs needed"
+        aria-label="Who is doing this work"
         className="flex h-full w-full min-w-0 flex-col border-l border-border bg-background shadow-xl sm:max-w-2xl"
       >
         <header className="flex items-start gap-3 border-b border-border px-5 pt-5 pb-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-semibold leading-snug">Subs needed</h2>
+            <h2 className="text-lg font-semibold leading-snug">Work that needs somebody</h2>
             <p className="pt-0.5 text-sm text-muted-foreground">
-              {data?.projectName ?? "All open jobs"} · next 14 days
+              {data?.projectName ?? "All open jobs"}, next 2 weeks. Pick who does it and it goes on the board.
             </p>
           </div>
           <Button variant="outline" size="sm" className="h-11 px-3" onClick={load} disabled={loading} aria-label="Refresh">
@@ -214,9 +209,9 @@ export function SubsNeededSheet({
         <nav className="flex gap-2 overflow-x-auto border-b border-border px-5 py-3" aria-label="Lists">
           {(
             [
-              ["nobody", "Nobody on it"],
-              ["penciled", "Penciled in, starting within 7 days"],
-              ["unscheduled", "Unscheduled sub today"],
+              ["nobody", "Needs somebody"],
+              ["penciled", "Subs to confirm this week"],
+              ["unscheduled", "Here today, not scheduled"],
             ] as [TabKey, string][]
           ).map(([key, label]) => (
             <button

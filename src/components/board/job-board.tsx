@@ -32,6 +32,7 @@ import { ScheduleQuickAddSheet } from "@/components/schedule/schedule-quick-add-
 import { BoardTimeline, shiftDate, type BarMove, type MoveOptions, type TimelineControl } from "./board-timeline";
 import { BoardTv } from "./board-tv";
 import { BoardCrew } from "./board-crew";
+import { BoardLive } from "./board-live";
 import { BoardDrawer } from "./board-drawer";
 import { BoardList, firstName } from "./board-list";
 import { BoardUpdateSheet } from "./board-update-sheet";
@@ -814,12 +815,14 @@ export function JobBoard({
           </>
         )}
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2" data-board-hands={saving > 0 ? "on" : undefined}>
           {saving > 0 && (
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> Saving
             </span>
           )}
+          <BoardLive />
+          {mode !== "tv" && <SubsTodayStrip onOpenProject={setOpenProject} />}
           {mode !== "tv" && (
             <Button asChild variant="outline" size="sm" className="h-8">
               <Link href="/board/tomorrow">Tomorrow</Link>
@@ -895,7 +898,6 @@ export function JobBoard({
       )}
 
       <BoardAgent />
-      {mode !== "tv" && !focusedJob && <SubsTodayStrip onOpenProject={setOpenProject} />}
       {healthError && <p className="text-xs text-red-400">{healthError} — tap Refresh to retry.</p>}
 
       {focusedJob ? (
@@ -943,7 +945,14 @@ export function JobBoard({
           controlRef={controlRef}
         />
       ) : mode === "crew" ? (
-        <BoardCrew data={crew} />
+        <BoardCrew
+          data={crew}
+          onOpenJob={(id) => {
+            if (![...view.onsite, ...view.starting].some((j) => j.id === id)) return setOpenProject(id);
+            switchMode("jobs");
+            setFocusJob(id);
+          }}
+        />
       ) : (
         <BoardTv data={view} health={health} onOpen={setOpenProject} />
       )}

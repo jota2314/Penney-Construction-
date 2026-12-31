@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronUp, HardHat, MessageSquare, RefreshCw, UserPlus } from "lucide-react";
+import { HardHat, MessageSquare, UserPlus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { getSubsToday } from "@/lib/actions/sub-activity";
 import { etTimeLabel } from "@/lib/sub-portal/et-day";
@@ -25,20 +27,9 @@ import { SubsNeededSheet } from "./subs-needed-sheet";
  * nothing on a day with no subs.
  */
 
-const OPEN_KEY = "job-board-subs-today-open";
-const STALE_MS = 2 * 60 * 1000;
-const REFRESH_MS = 5 * 60 * 1000;
+const STALE_MS = 20 * 1000;
+const REFRESH_MS = 60 * 1000;
 const FIRST_ROWS = 6;
-
-/** One line until someone opens it: the board's top stays short. */
-function readOpen(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return localStorage.getItem(OPEN_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -53,9 +44,6 @@ export function SubsTodayStrip({
   const router = useRouter();
   const [data, setData] = useState<SubsToday | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  // Safe as a lazy initial value: nothing renders until the first fetch lands.
-  const [open, setOpen] = useState<boolean>(readOpen);
   const [showAll, setShowAll] = useState(false);
   /** The job whose Subs needed sheet is open. */
   const [assignFor, setAssignFor] = useState<string | null>(null);
@@ -78,12 +66,10 @@ export function SubsTodayStrip({
       setError("Couldn't load today's subs.");
     } finally {
       inflight.current = false;
-      setLoading(false);
     }
   }, []);
 
   const reload = useCallback(() => {
-    setLoading(true);
     void load();
   }, [load]);
 
@@ -101,18 +87,6 @@ export function SubsTodayStrip({
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
-
-  const toggleOpen = () => {
-    setOpen((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(OPEN_KEY, next ? "1" : "0");
-      } catch {
-        // Private browsing: the choice just won't stick.
-      }
-      return next;
-    });
-  };
 
   const sheet = assignFor ? (
     <SubsNeededSheet
@@ -141,44 +115,25 @@ export function SubsTodayStrip({
   if (data.rows.length === 0) return sheet;
 
   const { counts } = data;
-  const summary = [
-    counts.onSite ? `${counts.onSite} on site` : "nobody on site yet",
-    counts.noCheckin ? `${counts.noCheckin} scheduled, no check-in` : null,
-    counts.noPostYet ? `${counts.noPostYet} no post yet` : null,
-    counts.unscheduled ? `${counts.unscheduled} not on the schedule` : null,
-  ].filter(Boolean);
   const rows = showAll ? data.rows : data.rows.slice(0, FIRST_ROWS);
   const hidden = data.rows.length - rows.length;
 
   return (
-    <section aria-label="Subs today" className={cn("rounded-lg border border-border bg-card/40 px-3 py-2 text-xs", className)}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <button
-          type="button"
-          onClick={toggleOpen}
-          aria-expanded={open}
-          className="flex items-center gap-1.5 font-medium text-foreground"
-        >
-          <HardHat className="h-3.5 w-3.5 text-amber-500" aria-hidden />
-          Subs today
-          {open ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
-        </button>
-        <span className="text-muted-foreground">{summary.join(" · ")}</span>
-        <button
-          type="button"
-          onClick={reload}
-          disabled={loading}
-          className="ml-auto inline-flex items-center gap-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
-          aria-label="Refresh subs today"
-          title="Refresh"
-        >
-          <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} aria-hidden />
-        </button>
-      </div>
-      {error && <p className="mt-1 text-red-400">{error}</p>}
-
-      {open && (
-        <ul className="mt-1.5 space-y-1">
+    <>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button variant="outline" size="sm" className={cn("h-8", className)}>
+            <HardHat className="mr-1 h-3.5 w-3.5" aria-hidden />
+            Subs here: {counts.onSite} of {data.rows.length}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="max-h-[70vh] w-[min(92vw,30rem)] overflow-y-auto text-xs">
+          <p className="text-sm font-semibold">Subs today</p>
+          <p className="mb-3 mt-0.5 text-muted-foreground">
+            {counts.onSite} checked in{counts.noCheckin ? `. ${counts.noCheckin} on the schedule ${counts.noCheckin === 1 ? "hasn't" : "haven't"} checked in, so they may still be there.` : "."}
+          </p>
+          {error && <p className="mb-2 text-red-600 dark:text-red-400">{error}</p>}
+          <ul className="space-y-2">
           {rows.map((row) => (
             <SubRow key={row.key} row={row} onOpenProject={onOpenProject} onAssign={() => setAssignFor(row.projectId)} />
           ))}
@@ -193,10 +148,11 @@ export function SubsTodayStrip({
               </button>
             </li>
           )}
-        </ul>
-      )}
+          </ul>
+        </PopoverContent>
+      </Popover>
       {sheet}
-    </section>
+    </>
   );
 }
 
@@ -247,7 +203,7 @@ function SubRow({
           </>
         )}
         {sep}
-        <span className="text-amber-500">no check-in</span>
+        <span className="text-amber-700 dark:text-amber-500">hasn&apos;t checked in</span>
         {textLink}
       </li>
     );
@@ -292,7 +248,7 @@ function SubRow({
       {row.noPostYet && (
         <>
           {sep}
-          <span className="text-amber-500">On site, no post yet</span>
+          <span className="text-amber-700 dark:text-amber-500">On site, no post yet</span>
           {textLink}
         </>
       )}

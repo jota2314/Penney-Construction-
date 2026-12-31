@@ -4,6 +4,7 @@ import { actualWorkByDay, type ActualWork, type WorkLog } from "./actual-work";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, dateToStr, isClockInRow } from "./board-data";
 import { projectColor } from "./crew-colors";
+import { isDayRow } from "./day-row";
 import { holidaysBetween, type Holiday } from "./holidays";
 import { getSiteForecasts, siteKey, type DayWeather } from "@/lib/weather/forecast";
 import { isNonInstallerSub } from "@/lib/schedule/trade-keywords";
@@ -46,10 +47,12 @@ export interface CrewPerson {
   id: string;
   name: string;
   title: string | null;
+  /** A lumberyard, dumpster or other delivery, not somebody doing the work. */
+  supplier?: boolean;
 }
 
 /**
- * `board` — written here, one person one job one day, fully editable.
+ * `board` — a day plan (lib/board/day-row.ts), fully editable here.
  * `sub`   — the sub proposed it from their portal (`event_type = 'work'`).
  * `schedule` — a master-schedule phase, a meeting, an inspection. Read-only
  *              here; the most this board will do is take a person off it.
@@ -125,6 +128,8 @@ export interface CrewBoardData {
   projects: CrewProjectOption[];
   /** Every active sub that installs (no lumberyards or designers), for adding a sub row. */
   subs: { id: string; name: string }[];
+  /** First names of the crew and the subs' people, lowercase. */
+  names: string[];
 }
 
 /** A sub's day at a job from the portal (QR scan, post, clock). Presence, not payroll. */
@@ -173,10 +178,10 @@ const GROUP_RANK: Record<CrewProjectOption["group"], number> = {
   contracted: 2,
 };
 
-/** Sub-portal rows are `work`; the board's own are `crew`; the rest is the schedule. */
-function cellSource(eventType: string | null): CellSource {
-  if (eventType === CREW_EVENT_TYPE) return "board";
-  if (eventType === "work") return "sub";
+/** Day plans can be moved here; sub-portal rows are `work`; the rest is the job's own schedule. */
+function cellSource(p: PhaseRow): CellSource {
+  if (isDayRow(p)) return "board";
+  if (p.event_type === "work") return "sub";
   return "schedule";
 }
 
@@ -371,7 +376,7 @@ export async function getCrewBoardData(): Promise<CrewBoardData> {
   for (const id of scheduledSub) {
     const s = subById.get(id);
     if (!s) continue;
-    people.push({ key: `sub:${id}`, kind: "sub", id, name: s.name, title: "Sub" });
+    people.push({ key: `sub:${id}`, kind: "sub", id, name: s.name, title: null, supplier: suppliers.has(id) });
   }
   // A sub who checked in somewhere this window gets a row even with nothing
   // scheduled — that's the gap the office needs to see. Linked-but-idle subs
@@ -379,7 +384,7 @@ export async function getCrewBoardData(): Promise<CrewBoardData> {
   for (const id of new Set(visits.map((v) => v.subcontractor_id))) {
     const s = subById.get(id);
     if (!s || scheduledSub.has(id)) continue;
-    people.push({ key: `sub:${id}`, kind: "sub", id, name: s.name, title: "Sub · checked in" });
+    people.push({ key: `sub:${id}`, kind: "sub", id, name: s.name, title: null, supplier: suppliers.has(id) });
   }
 
   // ── Cells ──
@@ -399,9 +404,9 @@ export async function getCrewBoardData(): Promise<CrewBoardData> {
       projectName: proj?.name ?? "No project",
       projectNumber: proj?.projectNumber ?? "",
       name: p.name,
-      color: p.color || projectColor(p.project_id),
+      color: projectColor(p.project_id),
       confirmed: !!p.is_confirmed,
-      source: cellSource(p.event_type),
+      source: cellSource(p),
       shared: assignees > 1,
       status: p.status,
       startDate: p.start_date,
@@ -483,5 +488,9 @@ export async function getCrewBoardData(): Promise<CrewBoardData> {
       .filter((p) => p.status === "in_progress" || p.status === "contracted")
       .sort((a, b) => GROUP_RANK[a.group] - GROUP_RANK[b.group] || a.name.localeCompare(b.name)),
     subs: subs.filter((s) => !suppliers.has(s.id)),
+    names: [...new Set(
+      [...employees.map((e) => e.name), ...subDirectory.map((s) => s.contact_name ?? "")]
+        .map((n) => n.trim().split(/\s+/)[0]?.toLowerCase()).filter((n): n is string => !!n && n.length > 2),
+    )],
   };
 }

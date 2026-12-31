@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getUser } from "@/lib/auth/get-user";
 import { canViewJobBoard } from "@/lib/auth/role-access";
 import { projectColor } from "@/lib/board/crew-colors";
+import { DAY_ROW_FILTER, isDayRow } from "@/lib/board/day-row";
 import { easternToday } from "@/lib/board/board-data";
 import { isMasterPhase } from "@/lib/schedule/progress";
 
@@ -20,10 +21,9 @@ import { isMasterPhase } from "@/lib/schedule/progress";
  * and the crew's own day view see "Danti, Mon–Tue" — one bar, not two stubs.
  * Clearing a day in the middle of a run splits it.
  *
- * Only rows this board wrote (`event_type = 'crew'`, a single assignee) get
- * reshaped. A phase somebody else created — a clock-in, a project-page
- * assignment — is left as it is; the most the board will do to one is take
- * this person off it.
+ * Day plans get reshaped (see lib/board/day-row.ts): what this board wrote and
+ * the weekly plan. A step of the job's own schedule or a clock-in is left as it
+ * is; the most the board will do to one is take this person off it.
  *
  * Confirmed rows are what the crew see on /crew (it filters to confirmed or
  * in-progress work). A proposed row stays on the board only.
@@ -111,10 +111,6 @@ const clearCellsSchema = z.object({
   cells: z.array(cellSchema).min(1).max(200),
 });
 
-const confirmSchema = z.object({
-  phaseIds: z.array(z.string().uuid()).min(1, "Nothing to confirm.").max(500),
-});
-
 /**
  * The budget line a new row may carry. A closed (locked) line can't take new
  * schedule rows — the database refuses them — so the new piece goes without
@@ -178,7 +174,7 @@ function assignedTo(p: PhaseRow, kind: "employee" | "sub", id: string) {
 
 /** The board may reshape this row: it wrote it, and only this person is on it. */
 function ownedSolo(p: PhaseRow, kind: "employee" | "sub", id: string) {
-  return p.event_type === CREW_EVENT_TYPE && assigneeCount(p) === 1 && assignedTo(p, kind, id);
+  return isDayRow(p) && assigneeCount(p) === 1 && assignedTo(p, kind, id);
 }
 
 async function authed() {
@@ -268,6 +264,11 @@ export async function setCrewAssignment(input: SetCrewAssignmentInput) {
     if (old.project_id === projectId) carry = { lineId: old.estimate_line_item_id, notes: old.notes, masterPhaseId: old.master_phase_id };
     const res = await takeOffDay(supabase, old, personKind, personId, date, auth.userId);
     if (res.error) return { error: res.error };
+    // The board shows this job once that day, so every day plan behind it goes.
+    if (isDayRow(old) && old.project_id && old.project_id !== projectId) {
+      const cleared = await clearCrewJobDay({ personKind, personId, date, projectId: old.project_id });
+      if (cleared.error) return { error: cleared.error };
+    }
   }
 
   const placed = await place(supabase, {
@@ -359,12 +360,12 @@ export async function clearCrewCells(input: { cells: CrewCellRef[] }) {
     const { data: rows, error } = await supabase
       .from("schedule_phases")
       .select(PHASE_COLUMNS)
-      .eq("event_type", CREW_EVENT_TYPE)
+      .or(DAY_ROW_FILTER)
       .contains(col, [cell.personId])
       .lte("start_date", cell.date)
       .gte("end_date", cell.date);
     if (error) return { error: error.message };
-    for (const row of (rows ?? []) as PhaseRow[]) {
+    for (const row of ((rows ?? []) as PhaseRow[]).filter(isDayRow)) {
       touched.push(row.project_id);
       const res = await takeOffDay(supabase, row, cell.personKind, cell.personId, cell.date, auth.userId);
       if (res.error) {
@@ -378,34 +379,59 @@ export async function clearCrewCells(input: { cells: CrewCellRef[] }) {
   return { error: null };
 }
 
+const confirmDaySchema = z.object({
+  date: dateSchema,
+  days: z.array(z.object({
+    personKind: z.enum(["employee", "sub"]),
+    personId: z.string().uuid(),
+    projectId: z.string().uuid(),
+    /** What they're doing, in the words the board shows. */
+    task: z.string().trim().max(200),
+  })).min(1, "Nothing to confirm.").max(100),
+});
+
 /**
- * Confirm exactly the proposed crew rows the board counted on screen.
- * Confirmed is what puts a day on the worker's own /crew view; nothing is
- * emailed — the crew board never has.
+ * Confirm one day for the people the board listed. Only that day: the rest of
+ * a longer plan stays as it was. Confirmed is what puts the day on the
+ * worker's own phone; nothing is emailed, the crew board never has.
  */
-export async function confirmCrewPhases(input: { phaseIds: string[] }) {
-  const parsed = confirmSchema.safeParse(input);
+export async function confirmCrewDay(input: z.infer<typeof confirmDaySchema>) {
+  const parsed = confirmDaySchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Nothing to confirm.", count: 0 };
+  const { date, days } = parsed.data;
 
   const auth = await authed();
-  if ("error" in auth) return { error: auth.error, count: 0 };
+  if ("error" in auth) return { error: auth.error ?? "Not allowed", count: 0 };
   const supabase = await createClient();
+  const { data: projects } = await supabase.from("projects").select("id, name").in("id", [...new Set(days.map((d) => d.projectId))]);
+  const nameOf = new Map((projects ?? []).map((p) => [p.id, p.name]));
 
-  const { data, error } = await supabase
-    .from("schedule_phases")
-    .update({
-      is_confirmed: true,
-      confirmed_at: new Date().toISOString(),
-      confirmed_with: auth.name,
-    })
-    .in("id", parsed.data.phaseIds)
-    .eq("event_type", CREW_EVENT_TYPE)
-    .eq("is_confirmed", false)
-    .select("id, project_id");
-  if (error) return { error: error.message, count: 0 };
-
-  revalidate((data ?? []).map((r) => r.project_id));
-  return { error: null, count: data?.length ?? 0 };
+  const touched: (string | null)[] = [];
+  let count = 0;
+  for (const d of days) {
+    // Moved or cleared since the board loaded: leave it, don't bring it back.
+    const { data: rows, error } = await supabase
+      .from("schedule_phases")
+      .select(PHASE_COLUMNS)
+      .or(DAY_ROW_FILTER)
+      .eq("project_id", d.projectId)
+      .contains(assignmentColumn(d.personKind), [d.personId])
+      .lte("start_date", date)
+      .gte("end_date", date);
+    if (error) { revalidate(touched); return { error: error.message, count }; }
+    const plans = ((rows ?? []) as PhaseRow[]).filter(isDayRow);
+    if (!plans.length || plans.some((p) => p.is_confirmed)) continue;
+    const placed = await place(supabase, {
+      personKind: d.personKind, personId: d.personId, date, projectId: d.projectId,
+      name: d.task || nameOf.get(d.projectId) || plans[0].name,
+      confirmed: true, userId: auth.userId, userName: auth.name,
+    });
+    touched.push(...placed.touched);
+    if (placed.error) { revalidate(touched); return { error: placed.error, count }; }
+    count += 1;
+  }
+  revalidate(touched);
+  return { error: null, count };
 }
 
 interface Placement {
@@ -441,14 +467,14 @@ async function place(
   const { data: coveringRows, error: loadErr } = await supabase
     .from("schedule_phases")
     .select(PHASE_COLUMNS)
-    .eq("event_type", CREW_EVENT_TYPE)
+    .or(DAY_ROW_FILTER)
     .eq("project_id", p.projectId)
     .contains(col, [p.personId])
     .lte("start_date", p.date)
     .gte("end_date", p.date);
   if (loadErr) return { error: loadErr.message, touched };
 
-  const covering = (coveringRows ?? []) as PhaseRow[];
+  const covering = ((coveringRows ?? []) as PhaseRow[]).filter(isDayRow);
   // Re-assigning a day they already had on this job keeps that day's budget
   // line and notes, unless the caller is bringing its own.
   const carry =
@@ -498,9 +524,9 @@ async function place(
 /**
  * Drag a day of work to another person, another day, or both.
  *
- * Only rows this board wrote move. A master-schedule phase covers days and
- * people this grid can't see, so dragging one would quietly rewrite the job's
- * schedule; those stay put and the grid marks them read-only.
+ * Only day plans move. A step of the job's own schedule covers days and people
+ * this grid can't see, so dragging one would quietly rewrite the job; those
+ * stay put and the board says where to change them.
  */
 export async function moveCrewAssignment(input: MoveCrewAssignmentInput) {
   const parsed = moveSchema.safeParse(input);
@@ -525,14 +551,26 @@ export async function moveCrewAssignment(input: MoveCrewAssignmentInput) {
   if (!assignedTo(phase, fromKind, fromId)) return { error: "They're not on that row." };
   if (fromDate < phase.start_date || fromDate > phase.end_date) return { error: STALE_DAY };
   if (!phase.project_id) return { error: "That row has no job on it." };
-  if (!copy && !ownedSolo(phase, fromKind, fromId)) {
-    return { error: "That one comes from the job's schedule \u2014 move it on the Jobs view or the project page." };
+  if (!copy && !isDayRow(phase)) {
+    return { error: "That's a step in the job's own schedule. Open the job to change its dates." };
   }
 
   if (!copy) {
     // Lift the day out first, so moving inside a run can't collide with itself.
-    const carved = await carveOut(supabase, phase, fromDate, auth.userId);
-    if (carved.error) return { error: carved.error };
+    // Every day plan for this job that day goes with it: the board shows them as one.
+    const { data: same, error: sameErr } = await supabase
+      .from("schedule_phases")
+      .select(PHASE_COLUMNS)
+      .or(DAY_ROW_FILTER)
+      .eq("project_id", phase.project_id)
+      .contains(assignmentColumn(fromKind), [fromId])
+      .lte("start_date", fromDate)
+      .gte("end_date", fromDate);
+    if (sameErr) return { error: sameErr.message };
+    for (const r of ((same ?? []) as PhaseRow[]).filter(isDayRow)) {
+      const off = await takeOffDay(supabase, r, fromKind, fromId, fromDate, auth.userId);
+      if (off.error) return { error: off.error };
+    }
   }
 
   const placed = await place(supabase, {
@@ -582,8 +620,8 @@ export async function removeCrewRun(input: { personKind: "employee" | "sub"; per
   if (loadErr) return { error: loadErr.message };
   if (!row) return { error: STALE_DAY };
   const phase = row as PhaseRow;
-  if (phase.event_type !== CREW_EVENT_TYPE) {
-    return { error: "That one comes from the job's schedule — change it on the Jobs view." };
+  if (!isDayRow(phase)) {
+    return { error: "That's a step in the job's own schedule. Open the job to change its dates." };
   }
   if (!assignedTo(phase, personKind, personId)) return { error: STALE_DAY };
 
@@ -652,14 +690,14 @@ export async function clearCrewJobDay(input: {
   const { data: rows, error } = await supabase
     .from("schedule_phases")
     .select(PHASE_COLUMNS)
-    .eq("event_type", CREW_EVENT_TYPE)
+    .or(DAY_ROW_FILTER)
     .eq("project_id", projectId)
     .contains(assignmentColumn(personKind), [personId])
     .lte("start_date", date)
     .gte("end_date", date);
   if (error) return { error: error.message };
 
-  for (const row of (rows ?? []) as PhaseRow[]) {
+  for (const row of ((rows ?? []) as PhaseRow[]).filter(isDayRow)) {
     const res = await takeOffDay(supabase, row, personKind, personId, date, auth.userId);
     if (res.error) return res;
   }
@@ -766,7 +804,7 @@ async function takeOffDay(
   if (date < row.start_date || date > row.end_date) return { error: STALE_DAY };
   if (ownedSolo(row, kind, id)) return carveOut(supabase, row, date, userId);
 
-  const splitting = row.event_type === CREW_EVENT_TYPE && row.start_date !== row.end_date;
+  const splitting = isDayRow(row) && row.start_date !== row.end_date;
   const line = splitting ? await usableLine(supabase, row.estimate_line_item_id) : null;
 
   // Off the shared row FIRST. If what follows fails, they've lost days —
@@ -803,7 +841,7 @@ async function removePerson(supabase: Db, row: PhaseRow, kind: "employee" | "sub
     (x) => x !== id,
   );
   const others = kind === "employee" ? row.assigned_sub_ids?.length ?? 0 : row.assigned_employee_ids?.length ?? 0;
-  if (remaining.length === 0 && others === 0 && row.event_type === CREW_EVENT_TYPE) {
+  if (remaining.length === 0 && others === 0 && isDayRow(row)) {
     const { error } = await supabase.from("schedule_phases").delete().eq("id", row.id);
     return { error: error?.message ?? null };
   }

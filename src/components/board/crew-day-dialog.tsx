@@ -8,10 +8,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Copy,
   Loader2,
-  Lock,
   Pencil,
   Plus,
   Trash2,
@@ -32,6 +30,7 @@ import {
   assignCrewCells,
   clearCrewAssignment,
   clearCrewJobDay,
+  confirmCrewDay,
   removeCrewRun,
   setCrewAssignment,
 } from "@/lib/actions/crew-board";
@@ -42,6 +41,7 @@ import type {
   CrewPerson,
   CrewProjectOption,
 } from "@/lib/board/crew-board-data";
+import { dayChips, plainTask } from "@/lib/board/day-chips";
 import { JobPicker } from "./crew-job-picker";
 import { CrewMasterPhasePicker } from "./crew-master-phase-picker";
 import {
@@ -77,6 +77,7 @@ interface Props {
   onCopy: (clip: CrewClip) => void;
   /** Something was written — refresh the board. */
   onChanged: () => void;
+  onOpenJob: (projectId: string) => void;
 }
 
 type Result = { error?: string | null };
@@ -105,6 +106,7 @@ function DayPanel({
   onClose,
   onCopy,
   onChanged,
+  onOpenJob,
 }: Props & { editing: { person: CrewPerson; date: string } }) {
   const { person, date } = editing;
   const allDays = useMemo(() => data.weeks.flatMap((w) => w.days), [data.weeks]);
@@ -120,7 +122,10 @@ function DayPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const cellsOn = (d: string) => data.cells[person.key]?.[d] ?? [];
-  const existing = cellsOn(date);
+  const names = useMemo(() => new Set(data.names), [data.names]);
+  // Each job once, the same way the board shows it.
+  const existing = dayChips(cellsOn(date), [], { isPast: false, isToday: false }, person, names)
+    .flatMap((c) => (c.cell ? [{ ...c.cell, confirmed: c.state === "confirmed", name: c.task || c.cell.projectName }] : []));
   const [adding, setAdding] = useState(existing.length === 0);
 
   // A fresh board replaces the guesses.
@@ -243,7 +248,8 @@ function DayPanel({
       for (const list of Object.values(row)) {
         for (const c of list) {
           if (c.projectId !== projectId || c.name === c.projectName) continue;
-          counts.set(c.name, (counts.get(c.name) ?? 0) + 1);
+          const task = plainTask(c.name, c.projectName, names);
+          if (task) counts.set(task, (counts.get(task) ?? 0) + 1);
         }
       }
     }
@@ -369,6 +375,12 @@ function DayPanel({
                     : clearCrewAssignment({ ...ref, date, phaseId: c.phaseId }),
                 )
               }
+              onOpenJob={() => c.projectId && onOpenJob(c.projectId)}
+              onConfirm={() =>
+                act(`confirm|${c.phaseId}`, () =>
+                  confirmCrewDay({ date, days: [{ ...ref, projectId: c.projectId as string, task: scopeOf(c).slice(0, 200) }] }),
+                )
+              }
               onRemoveRun={() => act(`remove|${c.phaseId}`, () => removeCrewRun({ ...ref, phaseId: c.phaseId }))}
             />
           ),
@@ -458,6 +470,8 @@ function JobCard({
   onEdit,
   onRemoveDay,
   onRemoveRun,
+  onConfirm,
+  onOpenJob,
 }: {
   cell: CrewCell;
   date: string;
@@ -472,6 +486,8 @@ function JobCard({
   onEdit: () => void;
   onRemoveDay: () => void;
   onRemoveRun: () => void;
+  onConfirm: () => void;
+  onOpenJob: () => void;
 }) {
   const own = movable(cell);
   const scope = cell.name !== cell.projectName ? cell.name : null;
@@ -563,6 +579,17 @@ function JobCard({
             <Copy className="mr-1 h-3.5 w-3.5" aria-hidden />
             Copy
           </Button>
+          {own && cell.projectId && !cell.confirmed && date >= today && (
+            <Button size="sm" className="h-8" onClick={onConfirm} disabled={busy === `confirm|${cell.phaseId}`}>
+              <Check className="mr-1 h-3.5 w-3.5" aria-hidden />
+              Confirm this day
+            </Button>
+          )}
+          {!own && cell.projectId && (
+            <Button variant="outline" size="sm" className="h-8" onClick={onOpenJob}>
+              Open the job&apos;s schedule
+            </Button>
+          )}
           {own && (
             <Button variant="outline" size="sm" className="h-8" onClick={onEdit}>
               <Pencil className="mr-1 h-3.5 w-3.5" aria-hidden />
@@ -601,7 +628,7 @@ function JobCard({
                 }
               >
                 {removing ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Trash2 className="mr-1 h-3.5 w-3.5" aria-hidden />}
-                {cell.source === "schedule" ? "Off whole step" : "Remove"}
+                {cell.source === "schedule" ? "Take off this step" : "Remove"}
               </Button>
             )}
           </div>
@@ -614,17 +641,15 @@ function JobCard({
 function StatusPill({ cell }: { cell: CrewCell }) {
   if (cell.source === "schedule") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground" title="From the job's schedule — move it on the Jobs view">
-        <Lock className="h-3 w-3" aria-hidden />
-        Job schedule
+      <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+        A step in the job&apos;s schedule
       </span>
     );
   }
   if (cell.source === "sub") {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
-        <Clock className="h-3 w-3" aria-hidden />
-        Sub proposed
+        The sub picked this day
       </span>
     );
   }
@@ -634,8 +659,8 @@ function StatusPill({ cell }: { cell: CrewCell }) {
       Confirmed
     </span>
   ) : (
-    <span className="inline-flex shrink-0 items-center rounded-full border border-dashed border-amber-500/60 px-2 py-0.5 text-[10px] font-medium text-amber-400" title="Only on the board — the crew doesn't see it yet">
-      Proposed
+    <span className="inline-flex shrink-0 items-center rounded-full border border-dashed border-amber-500/60 px-2 py-0.5 text-[10px] font-medium text-amber-400" title="Only on the board. The crew doesn't see it yet.">
+      Not confirmed
     </span>
   );
 }
@@ -664,7 +689,7 @@ function DayButton({
       type="button"
       onClick={onClick}
       disabled={closed || locked || saving}
-      title={`${longDate(day.str)}${closed ? ` — ${day.holiday?.name}, closed` : on ? " — on (tap to take off)" : " — tap to add"}`}
+      title={`${longDate(day.str)}${closed ? ` — ${day.holiday?.name}, closed` : locked ? ", part of the job's own schedule" : on ? " — on (tap to take off)" : " — tap to add"}`}
       className={cn(
         "relative flex h-10 w-9 shrink-0 flex-col items-center justify-center rounded-md border text-[10px] leading-none transition-colors",
         on ? "border-transparent font-semibold text-white" : "border-border text-muted-foreground hover:border-primary hover:text-foreground",
@@ -677,7 +702,6 @@ function DayButton({
       <span className="uppercase">{day.dayName.slice(0, 2)}</span>
       <span className="mt-0.5 text-xs tabular-nums">{num}</span>
       {saving && <Loader2 className="absolute -right-1 -top-1 h-3 w-3 animate-spin text-foreground" aria-hidden />}
-      {locked && <Lock className="absolute -right-1 -top-1 h-3 w-3 text-foreground/70" aria-hidden />}
     </button>
   );
 }
