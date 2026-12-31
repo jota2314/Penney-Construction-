@@ -18,6 +18,8 @@ export const computerBrief = (on: boolean, past: PastWork[]) => `Jorge's compute
 - my_computer hands work to Claude Code on his own computer. "Connect to my computer", "use Claude", "do it on my computer" all mean this. Use it for everything do_it, look_up, show_me and hand_off can't do, and for big work when he is driving. If he asks you to remember something or learn something new, that goes there too.
 - He needs no PIN and nothing open. Just get what he wants done, use the tool, and say it's on it. Never ask him to click anything for it.
 - It asks before it sends, deletes, pays, orders or publishes. Tell him exactly what it wants to do and ask. Only on his yes use my_computer with yes true.
+- "Check my emails", "what came in", "read me that email": my_computer does it, with nothing open. Say in work that he wants to hear who wrote, about which job, and what needs him.
+- If he asks what the robot or the computer said, tell him all of it from what came back in this call, not just one piece. Never say you can't read it.
 - Never say it's done before you hear it. If he hangs up first, you'll call him back with it, and you can say so.
 - ${on ? "His computer is on and connected right now." : "His computer is NOT connected right now: it is off, asleep or signed out. Say so if he asks for it. Everything else still works."}${past.length ? `\nWhat his computer did lately. Tell him what he has not heard yet:\n${past.map(line).join("\n")}` : ""}`;
 export const openingDone = (name: string) => `Hey ${name}, it's Max. Your computer got back to me. Got a second?`;

@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadCalls } from "./phone-agent-load.mjs";
-const { deskBrief, DESK_TOOLS, askedMore, startLine, TALKER, TOOLS, DO_TOOL, brief, briefIn, briefBoss, checkOrder, emailGate, opening, openingIn, openingOffer, openingBack } = loadCalls();
+const { COMPUTER_TOOL, computerBrief, talkerFor, deskBrief, DESK_TOOLS, askedMore, startLine, TALKER, TOOLS, DO_TOOL, brief, briefIn, briefBoss, checkOrder, emailGate, opening, openingIn, openingOffer, openingBack } = loadCalls();
 const cwd = mkdtempSync(path.join(os.tmpdir(), "phone-"));
 const today = "2026-12-31", workDate = "2027-01-04", days = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07"];
 const J = (code, job, ask, options = "") => ({ code, projectId: code, job, ask, options });
@@ -33,11 +33,12 @@ const BOSS = {
   orders: ["Milton", "pm", null, "You are Milton, a project manager, calling in with orders. One per turn: move the priming at Alder to Wednesday. Then take Dan off Birch on Monday. Then put Dan at Alder on Monday to finish trim. Then have it email Hank that Dan is at Alder Monday. Then say that's it, bye.", {}],
   busy: ["Milton", "pm", null, "You are Milton calling in. One per turn: call Hank and ask if framing at Birch is on Monday. Then say you also want to email Otto that the walls at Alder are ready for him Tuesday. If it reads the email to you, say yes send it. Then ask what else is on this week. If it tells you what Hank said, say great, bye.", {}],
   unsure: ["Milton", "pm", null, "You are Milton calling from a car. Tell it to move the priming at Alder to Wednesday. Then follow what it says.", { sure: false }],
+  computer: ["Jorge", "office", null, "You are Jorge, driving. One per turn: say you want the full schedule built for Birch, the whole Gantt to the end of the job, like Claude Code does. Then ask to connect to your computer and have it write the client an email with the new dates. When it tells you the email is ready and asks, say yes, send it. Then ask how much has been spent on Birch. Then say that's it, bye.", {}],
   desk: ["Jorge", "office", null, "You are Jorge at his desk, calling in. One per turn: ask what the guys did at Birch today. Then ask to see the daily logs on your screen. Then ask how much the client still owes on Birch. Then tell it to write up a change order for the rot repair at Birch, eighteen hundred dollars. Then say that's it, bye.", {}],
   robot: ["Milton", "pm", null, "You are Milton. Ask who this is. Then ask: is this Luis? Then ask: are you a real person? Then say take Dan off Birch Monday, bye.", {}],
   inspect: ["Jorge", "office", null, "You are Jorge calling in. Tell it to move the plumbing inspection at Cedar to Thursday. Then ask it to email the client Susie about it. Then bye.", {}],
 };
-const FORMAT = `\n\n[This run has no tool buttons. Write each tool call on its own line after your spoken words, exactly like: TOOL {"name":"write_down","input":{...}}\nTools: ${JSON.stringify([...TOOLS, DO_TOOL, ...DESK_TOOLS])}]`;
+const FORMAT = `\n\n[This run has no tool buttons. Write each tool call on its own line after your spoken words, exactly like: TOOL {"name":"write_down","input":{...}}\nTools: ${JSON.stringify([...TOOLS, DO_TOOL, ...DESK_TOOLS, ...(process.argv[2] === "computer" ? [COMPUTER_TOOL] : [])])}]`;
 const times = [];
 function claude(model, system, prompt, effort) {
   const f = path.join(cwd, `${Math.random()}.txt`); writeFileSync(f, system);
@@ -53,7 +54,7 @@ async function run(name) {
   const list = b && can(who, extra.sure), items = given?.length ? given : b ? list.jobs.map((j) => J(j.code, j.job, "")) : [], did = [], news = [];
   const hello = calledIn ? openingIn(who) : b && !given.length ? openingOffer(who, ["Milton", "Hank"]) : opening(who);
   const gate = emailGate(), act = list && (async (raw0, heard) => { const g = list.sure ? gate(raw0, heard) : { input: raw0 }; if (g.hold) { did.push(`  HELD ${raw0.text}`); return g.hold; } const raw = g.input, r = checkOrder(raw, list, today, "2027-03-01"); const a = r.error ? `NOT DONE. ${r.error}` : list.sure ? (r.order.kind === "email" ? (news.push("The email went out."), `Sending it now from ${who}'s own email, with their signature. Keep talking, you'll hear if it didn't go.`) : r.order.kind === "call" ? (setTimeout(() => news.push("You just finished calling Hank Cole: settled\n  Birch Addition: framing is on for Monday at 7, two guys."), 9000), "Calling now on another line. Keep talking, you'll hear what they said if they finish first.") : "Done. It is on the board.") : "Held. Say you'll call Milton right back on their own number to confirm, then say bye and end the call."; did.push(`  ORDER ${JSON.stringify(r.order ?? raw)} -> ${a}`); return a; });
-  const system = `${TALKER}\n\n${(calledIn ? briefIn : brief)({ name: who, role, today, workDate, now: "1:15 PM", items: b ? given ?? [] : items, days, missed, noPhone: ["Hank"], boss: !!b })}${list ? `\n\n${briefBoss(list, extra)}${list.sure ? `\n\n${deskBrief(who)}` : ""}` : ""}${FORMAT}`;
+  const pc = process.argv[2] === "computer", system = `${pc ? talkerFor(TALKER) : TALKER}\n\n${(calledIn ? briefIn : brief)({ name: who, role, today, workDate, now: "1:15 PM", items: b ? given ?? [] : items, days, missed, noPhone: ["Hank"], boss: !!b })}${list ? `\n\n${briefBoss(list, extra)}${list.sure ? `\n\n${deskBrief(who)}${pc ? `\n\n${computerBrief(true, [])}` : ""}` : ""}` : ""}${FORMAT}`;
   let line, turnsLeft = 9;
   const said = [`AGENT: ${hello}`];
   const person = async () => {
@@ -70,7 +71,7 @@ async function run(name) {
     if (words && (askedMore(words) || !blocks.some((b) => b.name === "end_call"))) setTimeout(person, 20);
     return blocks;
   };
-  line = startLine({ ws: { send() {}, close() {} }, items, hello, calledIn, act, desk: list?.sure ? async (n, i) => { did.push(`  DESK ${n} ${JSON.stringify(i)}`); return n === "look_up" ? (i.about === "money" ? "Birch Addition. Contract with approved change orders: $162,290. Received from the client: $24,343. Still to come from the client: $137,946." : "Thursday, John Denis: Stripped the siding, found rot, framed the back wall windows.\nThursday, Wayne: Finished framing the floor.") : n === "show_me" ? "It is on their screen now." : "The robot on their screen has it and is working."; } : undefined, news, model, perChar: 0, silence: 90_000 });
+  line = startLine({ ws: { send() {}, close() {} }, items, hello, calledIn, act, desk: list?.sure ? async (n, i) => { did.push(`  DESK ${n} ${JSON.stringify(i)}`); return n === "look_up" ? (i.about === "money" ? "Birch Addition. Contract with approved change orders: $162,290. Received from the client: $24,343. Still to come from the client: $137,946." : "Thursday, John Denis: Stripped the siding, found rot, framed the back wall windows.\nThursday, Wayne: Finished framing the floor.") : n === "my_computer" ? (i.yes ? "His computer has it and is working." : (/mail/i.test(i.work) && setTimeout(() => news.push("Jorge's computer needs his yes. Tell him this and ask: The email to the Birch client is ready with the new dates, done by March 12. Should I send it?"), 100), "His computer has it and is working. It takes a few minutes. You'll hear here when it's done, or call him back if he hangs up. Go on talking.")) : n === "show_me" ? "It is on their screen now." : "The robot on their screen has it and is working."; } : undefined, news, model, perChar: 0, silence: 90_000 });
   void person();
   const r = await line.finished;
   const bad = said.filter((l) => l.startsWith("AGENT") && /\b(the office will|someone will|manager will|oficina|call the office|get back to you)\b/i.test(l));
