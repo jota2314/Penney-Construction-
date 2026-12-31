@@ -232,6 +232,9 @@ export function phoneRobot(said: string, screened: boolean): "screener" | "hold"
 }
 export const screenerLine = (name: string) => `This is ${HIS_NAME} from Penney Construction, calling ${name} about the work schedule.`;
 
+/** Just picking up the phone: "Hello?", "Yeah, this is Vic." Not something to answer. */
+export const onlyHello = (said: string) => /^(?:(?:hello|hi|hey|yeah|yes|yo|yep|hola|bueno|alo|good (?:morning|afternoon|evening)|penney construction|(?:this is|it'?s) \w+(?: \w+)?|\w+ here|speaking)\b[\s,.!?]*)+$/i.test(said.trim());
+
 /** On speaker, the agent hears itself: their "words" are the start of what it just said. */
 export function isEcho(said: string, agent: string, cutOff: boolean): boolean {
   const a = plainWords(said).split(" "), full = plainWords(agent).split(" "), b = full.slice(0, a.length + 2);

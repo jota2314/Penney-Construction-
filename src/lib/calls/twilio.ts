@@ -55,7 +55,8 @@ export function callXml(callId: string, hints: string[], voice: string): string 
     // Version 4 with a low steadiness number: more life and up and down in the voice.
     voice: `${voice}-v4-0.35_0.8`, elevenlabsTextNormalization: "on",
     transcriptionLanguage: "multi", transcriptionProvider: "Deepgram", speechModel: "nova-3-general",
-    speechTimeout: "600", partialPrompts: "true", interruptible: "speech", interruptSensitivity: "medium",
+    speechTimeout: "600", partialPrompts: "true", interruptible: "speech", // The easiest there is: one short "hey" stops him (Jorge, 12/31). A plain "yeah" or "uh-huh" does not.
+    interruptSensitivity: "high",
     ignoreBackchannel: "true", echoPromptFiltering: "true", reportInputDuringAgentSpeech: "none",
     hints: hints.map((h) => h.replace(/[^\p{L}\p{N} ]/gu, " ").trim()).filter(Boolean).slice(0, 20).join(","),
   }).filter(([, v]) => v).map(([k, v]) => `${k}="${xml(v)}"`).join(" ");

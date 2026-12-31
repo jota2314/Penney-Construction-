@@ -1,4 +1,4 @@
-import { addNote, askedMore, CALL_911, checkNote, isEcho, onlyBye, phoneRobot, plainWords, saidBye, screenerLine, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
+import { addNote, askedMore, CALL_911, checkNote, isEcho, onlyBye, onlyHello, phoneRobot, plainWords, saidBye, screenerLine, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
 
 /**
  * One live conversation: words in from the phone, Claude's words out as they
@@ -25,8 +25,8 @@ export function startLine(o: {
   /** Claude started on what they seem to be saying, before the phone line is sure they finished. */
   let ahead: { heard: string; around: string; content: Message["content"]; control: AbortController; words: string[]; sink: ((t: string) => void) | null; blocks: Promise<Block[]> } | null = null;
   let guessTimer: ReturnType<typeof setTimeout> | undefined;
-  /** A phone answered for them, no person yet. Their echo, once heard, means nothing cuts in any more. */
-  let screened = false, person = !!o.calledIn, echo = false, lastSaid = "";
+  /** A phone answered for them, no person yet. After his own voice cut him off, the next thing he says can't be cut, once. */
+  let screened = false, person = !!o.calledIn, echo = false, lastSaid = "", helloAgain = false;
   let busy = false;
   /** A normal goodbye was said. Until the line drops, they can still get a word in. */
   let hanging: ReturnType<typeof setTimeout> | undefined, heldBack = 0, timeUp = false;
@@ -57,7 +57,7 @@ export function startLine(o: {
     if (asked || saidBye(last) || Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000) return "";
     return askedMore(spoken) ? "wait" : "NOT HUNG UP. Don't leave yet. Tell them you're gonna let them go now and ask if there's anything else you need to know, in their language, one short sentence. Then stop and wait for the answer.";
   };
-  const say = (t: string, interruptible = true) => { out({ type: "text", token: t, last: true, interruptible: interruptible && !echo }); lastSaid = t; played(t); turns.push({ by: "agent", text: t }); };
+  const say = (t: string, interruptible = true) => { out({ type: "text", token: t, last: true, interruptible: interruptible && !echo }); echo = false; lastSaid = t; played(t); turns.push({ by: "agent", text: t }); };
   /** Twilio never reports silence, so it is timed here. */
   const listen = () => {
     clearTimeout(timer);
@@ -74,7 +74,7 @@ export function startLine(o: {
 
   const dropGuess = () => { clearTimeout(guessTimer); ahead?.control.abort(); ahead = null; };
   /** What finished in the background goes in with their next words, or by itself when it goes quiet. */
-  const around = () => [o.news?.length && `(This just came in while you were talking. Tell them in a few words when there is room: ${o.news.join(" / ")})`, cutOff && `(They cut in. All they heard of your last words was: "${cutOff}")`, Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.)" : ""].filter(Boolean).join(" ");
+  const around = () => [o.news?.length && `(This just came in while you were talking. Tell them in a few words when there is room: ${o.news.join(" / ")})`, cutOff && `(They cut in, so they want to talk. All they heard of your last words was: "${cutOff}". Drop the rest of it, don't go back to it, and answer what they say now. If it is only a hey, wait or hold on, say just "Yeah, go ahead." and stop.)`, Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.)" : ""].filter(Boolean).join(" ");
   const compose = (before: string, heard: string): Record<string, unknown>[] => {
     const text = [before, heard].filter(Boolean).join(" ").trim();
     return [...results, ...(text ? [{ type: "text", text }] : [])];
@@ -106,11 +106,13 @@ export function startLine(o: {
       results = [];
       const heardAt = Date.now(), control = early?.control ?? new AbortController();
       running = control;
+      const guarded = echo;
+      echo = false;
       let spoken = "", blocks: Block[] | null = null;
       const onText = (t: string) => {
         if (control.signal.aborted || closed || !t) return;
         if (!spoken && heard) waits.push(Date.now() - heardAt);
-        spoken += t; lastSaid = spoken; played(t); out({ type: "text", token: t, last: false, interruptible: !echo });
+        spoken += t; lastSaid = spoken; played(t); out({ type: "text", token: t, last: false, interruptible: !guarded });
       };
       for (let tries = 0; tries < 2 && !blocks; tries++) {
         try {
@@ -125,7 +127,7 @@ export function startLine(o: {
       }
       running = null;
       if (closed) return;
-      if (spoken) { out({ type: "text", token: "", last: true }); turns.push({ by: "agent", text: spoken.trim() }); }
+      if (spoken) { out({ type: "text", token: "", last: true, interruptible: !guarded }); turns.push({ by: "agent", text: spoken.trim() }); }
       if (!blocks) {
         messages.push({ role: "assistant", content: spoken.trim() || "(cut off)" });
         if (control.signal.aborted) { if (pending.length) continue; return listen(); }
@@ -174,7 +176,7 @@ export function startLine(o: {
   }
 
   const cap = setTimeout(() => { timeUp = true; if (!ending) { say("I've got to run. I'll go with what we have. Thanks, bye."); hangUp(notes.length ? "partly" : "failed"); } }, o.maxMs ?? 280_000);
-  say(o.hello, false);
+  say(o.hello);
   messages.push({ role: "assistant", content: o.hello });
   listen();
 
@@ -183,7 +185,7 @@ export function startLine(o: {
     finished,
     close: finish,
     /** They cut in while the agent was talking. */
-    interrupted(heardUntil: string) { speakingUntil = Date.now(); cutOff = heardUntil.slice(-200); running?.abort(); },
+    interrupted(heardUntil: string) { speakingUntil = Date.now(); cutOff = heardUntil.slice(-200); running?.abort(); if (!busy) listen(); },
     heard(said: string) {
       const t = said.trim().slice(0, 1500);
       if (!t || closed) return;
@@ -195,9 +197,9 @@ export function startLine(o: {
       }
       quiet = 0; clearTimeout(timer);
       if (person && isEcho(t, lastSaid, !!cutOff)) {
-        echo = true;
         // Nobody spoke. If it cut the agent off, finish the thought; if not, just wait for them.
         if (!cutOff) { if (!busy) listen(); return; }
+        echo = true;
         pending.push(`(That was your own voice coming back off their speaker, not them. It cut you off after "${cutOff}". Finish what you were saying, briefly.)`);
         cutOff = "";
         return void go();
@@ -211,7 +213,9 @@ export function startLine(o: {
         if (robot === "hold") { screened = true; return listen(); }
         person = true;
         // They never heard the opening, the screener did. It has to be said to them.
-        if (screened) { say(o.hello, false); return listen(); }
+        if (screened) { say(o.hello); return listen(); }
+        // Their own "Hello?" landed on top of his first words. Say who it is once more.
+        if (cutOff && !helloAgain && onlyHello(t)) { helloAgain = true; cutOff = ""; say(o.hello); return listen(); }
       }
       pending.push(t); running?.abort(); void go();
     },

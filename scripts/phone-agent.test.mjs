@@ -125,7 +125,7 @@ test("its own voice off a speaker is not an answer", async () => {
   const c = call([[text("If Ned can't make it on Monday, who fills in for him?")], [text("Who fills in? Bye."), end()]]);
   c.line.heard("Yes we are on"); await wait(5); c.line.interrupted("If Ned can't make it"); c.line.heard("If Ned can't make it,");
   const r = await c.line.finished; assert.equal(r.turns.filter((t) => t.by === "person").length, 1);
-  assert.match(c.asked[1].at(-1).content[0].text, /your own voice/); assert.equal(c.sent.filter((m) => m.token).at(-1).interruptible, false);
+  assert.match(c.asked[1].at(-1).content[0].text, /your own voice/); assert.equal(c.sent.find((m) => m.token === "Who fills in? Bye.").interruptible, false);
 });
 
 test("it starts answering before the line is sure they finished, once", async () => {
@@ -190,4 +190,25 @@ test("when it goes quiet he brings the news himself", async () => {
   const news = []; const c = call([[text("Got it.")], [text("Vic is good for Monday.")]], { news, silence: 30 });
   c.line.heard("Call Vic"); await wait(5); news.push("Vic: settled"); await wait(40);
   assert.match(c.said(), /Vic is good for Monday/); assert.doesNotMatch(c.said(), /still there/); c.line.close();
+});
+
+test("he can be cut off from his first word to his last", async () => {
+  for (const calledIn of [true, false]) {
+    const c = call([[text("Breen is on Monday with Dave.")], [text("Yeah, go ahead.")]], { calledIn });
+    c.line.heard("What's on Monday?"); await wait(5); c.line.interrupted("Breen is on"); c.line.heard("Hey"); await wait(5);
+    assert.ok(c.sent.filter((m) => m.type === "text").every((m) => m.interruptible === true)); assert.match(JSON.stringify(c.asked[1].at(-1)), /want to talk.*go ahead/); c.line.close();
+  }
+});
+test("his own voice on a speaker guards one answer, then he can be cut off again", async () => {
+  const c = call([[text("If Ned can't make it on Monday, who fills in for him?")], [text("Who fills in?")], [text("Dan it is.")]]);
+  c.line.heard("Yes we are on"); await wait(5); c.line.interrupted("If Ned can't make it"); c.line.heard("If Ned can't make it,"); await wait(5); c.line.heard("Dan does"); await wait(5);
+  const cut = (t) => c.sent.find((m) => m.token === t).interruptible; assert.equal(cut("Who fills in?"), false); assert.equal(cut("Dan it is."), true); c.line.close();
+});
+test("a Hello? on top of his first words gets the opening one more time, anything else gets an answer", async () => {
+  const a = call([[text("Hi again.")]]); a.line.interrupted("Hey"); a.line.heard("Hello?"); assert.equal(a.sent.filter((m) => m.token === "Hey Vic.").length, 2); a.line.interrupted("Hey"); a.line.heard("Hello?"); await wait(5); assert.equal(a.asked.length, 1); a.line.close();
+  const b = call([[text("Sure.")]]); b.line.interrupted("Hey"); b.line.heard("Not now, I'm driving"); await wait(5); assert.equal(b.asked.length, 1); b.line.close();
+});
+test("cut off and then silence, he checks in instead of hanging there", async () => {
+  const c = call([[text("A long answer. ".repeat(80))]], { calledIn: true, perChar: 1, silence: 30 });
+  c.line.heard("What's on?"); await wait(10); c.line.interrupted("A long"); await wait(60); assert.match(c.said(), /still there/); c.line.close();
 });
