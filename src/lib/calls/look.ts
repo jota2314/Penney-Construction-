@@ -13,10 +13,11 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { FIELD_TITLE, planContext } from "@/lib/tomorrow/propose";
 import { workDateAfter } from "@/lib/tomorrow/run";
 import { recentCalls, type CallRow } from "./log";
-import { cameOf, canDo, isBoss, isHim } from "./can";
+import { cameOf, canDo, isBoss, isHim, OFFICE_EMAILS } from "./can";
 import { brief, briefBoss, spokenDay, type CallItem, type CallRole } from "./talk";
 import { isText, TEXT_RULES } from "./text-talk";
 import { askByText, canText } from "./texts";
+import { listenFor } from "./main-words";
 import { callStatus, phoneMissing, placeCall, usPhone } from "./twilio";
 import { VOICE_KEY, voiceOr } from "./voices";
 
@@ -146,6 +147,18 @@ export async function reachable(admin: Admin, ctx: Awaited<ReturnType<typeof pla
 export function jorgePhone(profiles: { email: string | null; phone: string | null }[]): string | null {
   for (const p of profiles) if (p.email && JORGE_EMAILS.includes(p.email.toLowerCase())) { const n = usPhone(p.phone); if (n) return n; }
   return null;
+}
+
+/** The admin people. Not on the list of who he calls by himself, only for when somebody who runs jobs wants to reach them, or they call in. */
+export async function officePeople(admin: Admin): Promise<Reach[]> {
+  const [profiles, employees] = await Promise.all([
+    admin.from("profiles").select("id,email,full_name,phone").in("email", OFFICE_EMAILS), admin.from("employees").select("email,phone").eq("status", "active").in("email", OFFICE_EMAILS),
+  ]);
+  if (profiles.error ?? employees.error) throw new Error((profiles.error ?? employees.error)!.message);
+  return (profiles.data ?? []).map((p, i) => ({
+    key: `profile:${p.id}`, code: `A${i + 1}`, name: (p.full_name ?? "there") as string, role: "office" as const, email: p.email as string, profileId: p.id as string, label: `${p.full_name}, office`,
+    phone: usPhone(p.phone as string | null) ?? usPhone((employees.data ?? []).find((e) => e.email === p.email)?.phone as string | null),
+  }));
 }
 
 /** Twilio does not tell us about a call nobody picked up, so the next look asks. */
@@ -319,7 +332,7 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
     }).select("id").single();
     if (error) { if (error.code === "23505") continue; throw new Error(error.message); }
     try {
-      const sid = await placeCall(who.phone, data.id as string, items.map((i) => i.job), voice);
+      const sid = await placeCall(who.phone, data.id as string, boss ? listenFor(boss.jobs.map((j) => j.job), boss.people.map((p) => p.name)) : items.map((i) => i.job), voice, !!boss);
       // Not the status: they may have picked up already.
       await admin.from("schedule_calls").update({ call_sid: sid }).eq("id", data.id);
       result.called.push(who.name);

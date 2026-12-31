@@ -49,16 +49,17 @@ export function signedForm(signature: string | null, form: URLSearchParams, url 
 
 const xml = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 export const sayXml = (words: string) => `<Response><Say>${xml(words)}</Say><Hangup/></Response>`;
-export function callXml(callId: string, hints: string[], voice: string): string {
+/** boss: the people who run jobs. All English hears names better, and a longer pause lets them finish the sentence. */
+export function callXml(callId: string, hints: string[], voice: string, boss = false): string {
   const attrs = Object.entries({
     url: lineUrl(), language: "en-US", ttsProvider: "ElevenLabs",
     // Version 4 with a low steadiness number: more life and up and down in the voice.
     voice: `${voice}-v4-0.35_0.8`, elevenlabsTextNormalization: "on",
-    transcriptionLanguage: "multi", transcriptionProvider: "Deepgram", speechModel: "nova-3-general",
-    speechTimeout: "600", partialPrompts: "true", interruptible: "speech", // The easiest there is: one short "hey" stops him (Jorge, 12/31). A plain "yeah" or "uh-huh" does not.
+    transcriptionLanguage: boss ? "en-US" : "multi", transcriptionProvider: "Deepgram", speechModel: "nova-3-general",
+    speechTimeout: boss ? "900" : "600", partialPrompts: "true", interruptible: "speech", // The easiest there is: one short "hey" stops him (Jorge, 12/31). A plain "yeah" or "uh-huh" does not.
     interruptSensitivity: "high",
     ignoreBackchannel: "true", echoPromptFiltering: "true", reportInputDuringAgentSpeech: "none",
-    hints: hints.map((h) => h.replace(/[^\p{L}\p{N} ]/gu, " ").trim()).filter(Boolean).slice(0, 20).join(","),
+    hints: hints.map((h) => h.replace(/[^\p{L}\p{N} ]/gu, " ").trim()).filter(Boolean).slice(0, boss ? 90 : 20).join(","),
   }).filter(([, v]) => v).map(([k, v]) => `${k}="${xml(v)}"`).join(" ");
   return `<Response><Connect><ConversationRelay ${attrs}><Parameter name="call" value="${xml(callId)}"/></ConversationRelay></Connect></Response>`;
 }
@@ -75,9 +76,9 @@ async function api(path: string, body?: URLSearchParams) {
   return data;
 }
 
-export async function placeCall(to: string, callId: string, hints: string[], voice: string): Promise<string> {
+export async function placeCall(to: string, callId: string, hints: string[], voice: string, boss = false): Promise<string> {
   const data = await api("Calls.json", new URLSearchParams({
-    To: to, From: FROM, Twiml: callXml(callId, hints, voice), Timeout: String(RING), TimeLimit: String(TALK_SECONDS), Record: "false",
+    To: to, From: FROM, Twiml: callXml(callId, hints, voice, boss), Timeout: String(RING), TimeLimit: String(TALK_SECONDS), Record: "false",
   }));
   if (!data.sid) throw new Error("Twilio gave no call id");
   return data.sid;

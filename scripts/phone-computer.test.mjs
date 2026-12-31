@@ -56,3 +56,15 @@ test("with money allowed, the lines that say no to money are gone", () => {
   const talk = read("talk.ts"), t = /export const TALKER = `([\s\S]*?)`;/.exec(talk)?.[1] ?? talk, out = words.talkerFor(t);
   assert.notEqual(out, t); assert.doesNotMatch(out, /Do not talk about prices, pay, invoices/); assert.match(out, /Money on jobs is fine/); assert.match(out, /help with everything else too/); assert.match(out, /get done what they called about/);
 });
+const talkJs = await import(`data:text/javascript,${encodeURIComponent(js(read("talk.ts")))}`), main = await import(`data:text/javascript,${encodeURIComponent(js(read("main-words.ts")))}`);
+const CAN = { name: "Jorge", profileId: "me", sure: true, people: [{ code: "A1", key: "profile:1", name: "Lou Reed, office", what: "office", phone: false, email: true }], jobs: [{ code: "J1", projectId: "p1", job: "Birch Addition", pm: "Hank" }], rows: [{ code: "R1", id: "r", projectId: "p1", start: "2027-01-04", end: "2027-01-04", text: "Framing" }] };
+test("his own instructions: everybody, every job and the last call are in there", () => {
+  const t = main.mainBrief(CAN, { today: "2026-12-31", now: "4 PM", days: ["2027-01-04"], computer: "PC", before: { when: "5 minutes ago", turns: [{ by: "person", text: "Send it to Lou" }] } });
+  for (const x of [/A1 Lou Reed, office, office \(no number, email only\)/, /J1 Birch Addition/, /R1 2027-01-04: Framing/, /Jorge: Send it to Lou/, /Monday, January 4 is 2027-01-04/]) assert.match(t, x);
+  assert.doesNotMatch(main.MAIN_TALKER, /schedule solved|Do not talk about prices/);
+});
+test("the line listens for job and people names first", () => { const w = main.listenFor(["Birch Addition"], ["Lou Reed, office"]); assert.ok(w.includes("Birch") && w.includes("Lou") && w.includes("Gantt") && w.length <= 90); });
+test("office people can be emailed but never put on the board", () => {
+  const o = { who: ["A1"], job: "J1", line: "", day: "2027-01-04", text: "Hi" };
+  assert.ok(talkJs.checkOrder({ ...o, kind: "email" }, CAN, "2026-12-31", "2027-03-01").order); assert.match(talkJs.checkOrder({ ...o, kind: "add" }, CAN, "2026-12-31", "2027-03-01").error, /board/);
+});

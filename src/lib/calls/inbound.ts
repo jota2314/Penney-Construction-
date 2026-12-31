@@ -6,10 +6,11 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { planContext } from "@/lib/tomorrow/propose";
 import { workDateAfter } from "@/lib/tomorrow/run";
 import { recentCalls } from "./log";
-import { callMode, callVoice, reachable, type Reach } from "./look";
+import { callMode, callVoice, officePeople, reachable, type Reach } from "./look";
 import { canText } from "./texts";
-import { cameOf, canDo, isBoss, isOffice, OFFICE_EMAILS } from "./can";
+import { cameOf, canDo, isBoss, isOffice } from "./can";
 import { briefBoss, briefIn, type CallItem } from "./talk";
+import { listenFor } from "./main-words";
 import { callXml, sayXml, usPhone } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -36,24 +37,14 @@ export function mayHear(ctx: Awaited<ReturnType<typeof planContext>>, who: Reach
   }).sort((a, b) => Number(b.soon) - Number(a.soon)).slice(0, JOBS).map((x) => x.item);
 }
 
-/** Admin people are not on the list of who he calls, so when one of them calls in they are looked up here. */
-async function officeCaller(admin: Admin, phone: string): Promise<Reach | null> {
-  const [profiles, employees] = await Promise.all([
-    admin.from("profiles").select("id,email,full_name,phone").in("email", OFFICE_EMAILS), admin.from("employees").select("email,phone").eq("status", "active").in("email", OFFICE_EMAILS),
-  ]);
-  if (profiles.error ?? employees.error) throw new Error((profiles.error ?? employees.error)!.message);
-  const p = (profiles.data ?? []).find((x) => usPhone(x.phone) === phone || (employees.data ?? []).some((e) => e.email === x.email && usPhone(e.phone) === phone));
-  return p ? { key: `profile:${p.id}`, code: "", name: (p.full_name ?? "there") as string, role: "office", phone, email: p.email as string, profileId: p.id as string, label: `${p.full_name}, office` } : null;
-}
-
 /** Somebody dialed the company number. Work out who it is, what they may hear, and put the agent on. */
 export async function takeInbound(admin: Admin, from: string, sid: string, vouched = false): Promise<string> {
   const mode = await callMode(admin);
   if (mode === "off") return sayXml("Hi, this is the scheduling line at Penney Construction. It is off right now.");
   const at = new Date(), today = todayET(at), workDate = workDateAfter(today), phone = usPhone(from);
   const [ctx, rows] = await Promise.all([planContext(admin, { today, workDate }), recentCalls(admin, today, 0)]);
-  const people = await reachable(admin, ctx);
-  const who = phone ? people.find((p) => p.phone === phone) ?? (await officeCaller(admin, phone)) : null;
+  const [people, office_] = await Promise.all([reachable(admin, ctx), officePeople(admin)]);
+  const who = phone ? people.find((p) => p.phone === phone) ?? office_.find((p) => p.phone === phone) ?? null : null;
   const key = who?.key ?? `unknown:${phone ?? "hidden"}`;
   const calledIn = rows.filter((r) => r.slot.startsWith("in-"));
   if (calledIn.filter((r) => r.person_key === key).length >= (who ? KNOWN_A_DAY : UNKNOWN_A_DAY)
@@ -71,7 +62,7 @@ export async function takeInbound(admin: Admin, from: string, sid: string, vouch
 
   const days: string[] = [];
   for (let d = workDate; days.length < 6; d = workDateAfter(d)) days.push(d);
-  const boss = who && isBoss(who) ? canDo(ctx, people, who, vouched, await canText(admin, people)) : null;
+  const boss = who && isBoss(who) ? canDo(ctx, [...people, ...office_], who, vouched, await canText(admin, people)) : null;
   // Only on a number the phone company vouches for. Otherwise they are a caller like any other.
   const office = who && !boss && vouched && isOffice(who) ? { ...canDo(ctx, [], who, true), rows: [], lookOnly: true } : null;
   const role = who?.role ?? "sub", slot = `in-${sid}`;
@@ -89,5 +80,5 @@ export async function takeInbound(admin: Admin, from: string, sid: string, vouch
     callId = again.data?.id as string | undefined;
   }
   if (!callId) throw new Error("No call row");
-  return callXml(callId, items.map((i) => i.job), await callVoice(admin));
+  return callXml(callId, boss ? listenFor(boss.jobs.map((j) => j.job), boss.people.map((p) => p.name)) : items.map((i) => i.job), await callVoice(admin), !!boss);
 }

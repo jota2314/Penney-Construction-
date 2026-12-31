@@ -74,7 +74,7 @@ export function startLine(o: {
 
   const dropGuess = () => { clearTimeout(guessTimer); ahead?.control.abort(); ahead = null; };
   /** What finished in the background goes in with their next words, or by itself when it goes quiet. */
-  const around = () => [o.news?.length && `(This just came in while you were talking. Tell them in a few words when there is room: ${o.news.join(" / ")})`, cutOff && `(They cut in, so they want to talk. All they heard of your last words was: "${cutOff}". Drop the rest of it, don't go back to it, and answer what they say now. If it is only a hey, wait or hold on, say just "Yeah, go ahead." and stop.)`, Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.)" : ""].filter(Boolean).join(" ");
+  const around = () => [o.news?.length && `(This just came in while you were talking. Tell them in a few words when there is room: ${o.news.join(" / ")})`, cutOff && `(They cut in, so they want to talk. All they heard of your last words was: "${cutOff}". Drop the rest of it, don't go back to it, and answer what they say now. Only if all they said is hey, wait or hold on, say just "Yeah?" and stop. If it is half a sentence, put it with what they said before and answer that.)`, Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.)" : ""].filter(Boolean).join(" ");
   const compose = (before: string, heard: string): Record<string, unknown>[] => {
     const text = [before, heard].filter(Boolean).join(" ").trim();
     return [...results, ...(text ? [{ type: "text", text }] : [])];

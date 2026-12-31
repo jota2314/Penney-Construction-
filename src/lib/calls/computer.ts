@@ -3,6 +3,7 @@ import { JORGE_EMAILS } from "@/lib/auth/role-access";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { computerBrief, type PastWork } from "./computer-words";
 import type { CallRow } from "./log";
+import type { Before } from "./main-words";
 
 type Admin = ReturnType<typeof createAdminClient>;
 const WATCH = 3_000, ALIVE = 60_000, DAY = 86_400_000;
@@ -54,6 +55,12 @@ export async function takeComputer(admin: Admin, row: CallRow, news: string[]) {
   return {
     brief: computerBrief(on, open),
     finish: () => { over = true; },
+    /** The last call before this one, if it was today, so he never has to start over. */
+    async before(): Promise<Before | null> {
+      const { data } = await admin.from("schedule_calls").select("created_at,transcript").eq("person_key", row.person_key).neq("id", row.id).gte("created_at", new Date(Date.now() - DAY / 2).toISOString()).order("created_at", { ascending: false }).limit(5);
+      const last = (data ?? []).find((c) => ((c.transcript as Before["turns"] | null) ?? []).length > 2);
+      return last ? { when: `${Math.max(1, Math.round((Date.now() - Date.parse(last.created_at as string)) / 60_000))} minutes ago`, turns: (last.transcript as Before["turns"]).slice(-24).map((t) => ({ by: t.by, text: t.text.slice(0, 400) })) } : null;
+    },
     /** heard: how many times he has spoken so far. */
     async run(input: unknown, heard: number): Promise<string> {
       const i = (input ?? {}) as { work?: unknown; yes?: unknown }, words = typeof i.work === "string" ? i.work.trim().slice(0, 3000) : "";
@@ -81,7 +88,7 @@ export async function takeComputer(admin: Admin, row: CallRow, news: string[]) {
         const { error } = await admin.from("computer_work").insert(add);
         if (error) throw new Error(error.message);
         void watch();
-        return "His computer has it and is working. It takes a few minutes. You'll hear here when it's done, or call him back if he hangs up. Go on talking.";
+        return "His computer has it and is working. It takes a few minutes. Say so in a few words, if you have not. You'll hear here when it's done, or call him back if he hangs up. Go on talking.";
       } catch (e) {
         console.error("[calls] computer", e instanceof Error ? e.message.slice(0, 200) : "unknown");
         return "That did not reach his computer, something broke on our end. Tell him straight.";

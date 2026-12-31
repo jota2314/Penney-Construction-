@@ -2,6 +2,8 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { getAnthropicClient, logAiUsage } from "@/lib/ai/claude";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { etTimeLabel, todayET } from "@/lib/sub-portal/et-day";
+import { workDateAfter } from "@/lib/tomorrow/run";
 import { pokeBoard } from "./board";
 import { takeComputer } from "./computer";
 import { COMPUTER_TOOL, openingDone, talkerFor } from "./computer-words";
@@ -10,11 +12,13 @@ import { deskBrief, DESK_TOOLS } from "./desk-words";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
 import { takeOrders } from "./orders";
+import { MAIN_TALKER, mainBrief } from "./main-words";
 import { doTool, opening, openingAsked, openingBack, openingIn, openingOffer, openingTry, phoneRobot, TALKER, TOLD, TOOLS as BASE } from "./talk";
 import { TALK_SECONDS } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
-const MODEL = "claude-haiku-5-5", BACKUP = "claude-sonnet-5-6";
+/** The quick one for the crew. Jorge gets the smarter one (12/31), and each stands in for the other. */
+const QUICK = "claude-haiku-5-5", SMART = "claude-sonnet-5-6";
 
 /** Take the call that was planned under this id. Each one can be taken once. */
 export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: string) {
@@ -25,8 +29,12 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   if (!data) return null;
   const row = data as unknown as CallRow, calledIn = row.slot.startsWith("in-");
   const lookOnly = !!row.can_do?.lookOnly, orders = lookOnly ? undefined : takeOrders(admin, row), news = orders?.news ?? [], desk = takeDesk(admin, row, news);
-  const computer = await takeComputer(admin, row, news).catch(() => undefined), talker = desk ? talkerFor(TALKER) : TALKER;
-  const brief = desk ? `${row.brief}\n\n${deskBrief(row.can_do!.name, lookOnly ? row.can_do!.jobs : undefined)}${computer ? `\n\n${computer.brief}` : ""}` : row.brief;
+  const computer = await takeComputer(admin, row, news).catch(() => undefined);
+  // He called, or his computer is calling him back: he gets his main assistant, not the scheduler. Calls with questions for him stay as they were.
+  const main = !!computer && (calledIn || row.slot.startsWith("pc-")), talker = main ? MAIN_TALKER : desk ? talkerFor(TALKER) : TALKER, MODEL = computer ? SMART : QUICK, BACKUP = computer ? QUICK : SMART;
+  const ahead: string[] = [];
+  for (let d = row.work_date; ahead.length < 6; d = workDateAfter(d)) ahead.push(d);
+  const brief = main ? mainBrief(row.can_do!, { today: todayET(), now: etTimeLabel(new Date()), days: ahead, computer: computer!.brief, before: await computer!.before().catch(() => null) }) : desk ? `${row.brief}\n\n${deskBrief(row.can_do!.name, lookOnly ? row.can_do!.jobs : undefined)}${computer ? `\n\n${computer.brief}` : ""}` : row.brief;
   const TOOLS = row.can_do ? [...BASE, ...(lookOnly ? [] : [doTool(row.can_do)]), ...(desk ? DESK_TOOLS : []), ...(computer ? [COMPUTER_TOOL] : [])] : BASE, me = row.person_name.split(/\s+/)[0];
   // Told once is told. If it can't be looked up, he says it.
   const keys = [row.person_key, ...(row.can_do?.name === "Jorge" || row.person_key === "voice-test" ? ["jorge", "voice-test"] : [])];
@@ -46,7 +54,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
       const stream = client.messages.stream({
         model: name, max_tokens: 1500, output_config: { effort: "low" }, tools: TOOLS as Anthropic.Tool[],
         // Nothing before the first word. The backup always thinks a little and takes no setting for it.
-        ...(name === MODEL ? { thinking: { type: "disabled" as const } } : {}),
+        ...(name === QUICK ? { thinking: { type: "disabled" as const } } : {}),
         system: [{ type: "text", text: talker }, { type: "text", text: brief, cache_control: { type: "ephemeral" } }],
         messages: messages as Anthropic.MessageParam[],
       }, { signal, maxRetries: 0, timeout: 15_000 });
@@ -63,7 +71,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   };
   // While the opening plays, get the connection and the instructions ready so the first answer is quick too.
   void client.messages.create({
-    model: MODEL, max_tokens: 1, output_config: { effort: "low" }, thinking: { type: "disabled" }, tools: TOOLS as Anthropic.Tool[],
+    model: MODEL, max_tokens: 1, output_config: { effort: "low" }, ...(MODEL === QUICK ? { thinking: { type: "disabled" as const } } : {}), tools: TOOLS as Anthropic.Tool[],
     system: [{ type: "text", text: talker }, { type: "text", text: brief, cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content: "Hi" }],
   }, { maxRetries: 0, timeout: 8000 }).catch(() => {});
@@ -73,7 +81,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   };
   const line = startLine({
     ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news, desk: desk && ((tool, input, heard) => (computer && tool === COMPUTER_TOOL.name ? computer.run(input, heard) : desk.run(tool, input))), model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
-    calledIn, hello: row.person_key === "voice-test" ? openingTry(me, told) : calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : me, told) : row.slot.startsWith("ask-") ? openingAsked(me, row.why.split(" ")[0], told) : row.slot.startsWith("pc-") ? openingDone(me) : row.slot.startsWith("back-") ? openingBack(me, told) : !row.items.length ? openingOffer(me, row.can_do?.waiting, told) : opening(me, told),
+    calledIn, silence: main ? 15_000 : undefined, hello: row.person_key === "voice-test" ? openingTry(me, told) : calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : me, told) : row.slot.startsWith("ask-") ? openingAsked(me, row.why.split(" ")[0], told) : row.slot.startsWith("pc-") ? openingDone(me) : row.slot.startsWith("back-") ? openingBack(me, told) : !row.items.length ? openingOffer(me, row.can_do?.waiting, told) : opening(me, told),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });
   const saved = line.finished.then(async (r) => {

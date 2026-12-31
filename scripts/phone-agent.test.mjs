@@ -194,9 +194,9 @@ test("when it goes quiet he brings the news himself", async () => {
 
 test("he can be cut off from his first word to his last", async () => {
   for (const calledIn of [true, false]) {
-    const c = call([[text("Breen is on Monday with Dave.")], [text("Yeah, go ahead.")]], { calledIn });
+    const c = call([[text("Breen is on Monday with Dave.")], [text("Yeah?")]], { calledIn });
     c.line.heard("What's on Monday?"); await wait(5); c.line.interrupted("Breen is on"); c.line.heard("Hey"); await wait(5);
-    assert.ok(c.sent.filter((m) => m.type === "text").every((m) => m.interruptible === true)); assert.match(JSON.stringify(c.asked[1].at(-1)), /want to talk.*go ahead/); c.line.close();
+    assert.ok(c.sent.filter((m) => m.type === "text").every((m) => m.interruptible === true)); assert.match(JSON.stringify(c.asked[1].at(-1)), /want to talk.*Yeah\?/); c.line.close();
   }
 });
 test("his own voice on a speaker guards one answer, then he can be cut off again", async () => {

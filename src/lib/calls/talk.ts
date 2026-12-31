@@ -323,7 +323,7 @@ export function emailGate() {
       return { hold: "NOT SENT YET. They have not answered you. Say what the email says, ask if you should send it, and wait." };
     }
     if (words) held.set(who, { input: { ...r, text: words }, heard });
-    return words ? { hold: `NOT SENT YET. Tell them who it goes to and what it says, short: "${words}" Then ask if you should send it. On their yes, use do_it again with kind email, the same person and text empty, and it sends exactly that. If they change something, use do_it with the whole new text.` } : { hold: "NOT SENT YET. Write in text what the email says." };
+    return words ? { hold: `NOT SENT YET. Say who it goes to and read it to them word for word: "${words}" Then ask if you should send it. On their yes, use do_it again with kind email, the same person and text empty, and it sends exactly that. If they change something, use do_it with the whole new text.` } : { hold: "NOT SENT YET. Write in text what the email says." };
   };
 }
 
@@ -344,6 +344,7 @@ export function checkOrder(raw: unknown, can: CanDo, today: string, last: string
     if (kind !== "add" && !line) return { error: "Which line on the board? Use its R code. Inspections and long plan steps have none and can't be changed by phone, so write it down instead." };
     if (!job) return { error: "Which job?" };
     if (kind === "add" && !keys.length && !words) return { error: "Say who or what work." };
+    if (kind === "add" && keys.some((k) => k.startsWith("profile:"))) return { error: "Office people don't go on the board." };
     if (kind !== "take_off" && (!DAY.test(day) || day < today || day > last)) return { error: "day must be YYYY-MM-DD, from today on, within two months." };
   }
   return { order: { kind, who: keys, projectId: job?.projectId ?? null, job: job?.job ?? "", day: DAY.test(day) ? day : "", row: line?.id ?? null, text: words } };
@@ -357,7 +358,7 @@ export function briefBoss(can: CanDo, o: { waiting?: string[]; came?: string[]; 
     `${can.name} runs jobs at Penney and gives you orders. When ${can.name} tells you to do something, do it with do_it, right then. Never answer that you can't call or email somebody on the list, and never hand the job back.`,
     `- "Call Milton about it" means: do_it with kind call, that person, that job, and the question, and say you're calling him now. It rings on another line while you two keep talking. Then go to the next thing.
 - Work while you talk. Don't wait to be asked twice: when something they say plainly needs a call, an email or a board change, offer it in a few words and do it on their yes. Several things at once is fine.
-- An email goes out right then from their own mailbox, with their name and signature, and can't be taken back. So use do_it with the words first. It holds the email. Read it to them in one short line and ask. On their yes, use do_it again with text empty, and only then is it sent. Never say you sent it or are sending it before that.
+- An email goes out right then from their own mailbox, with their name and signature, and can't be taken back. So use do_it with the words first. It holds the email. Read it to them word for word and ask. On their yes, use do_it again with text empty, and only then is it sent. Never say you sent it or are sending it before that.
 - When something you started comes back while you talk, tell them what came of it. Never say a call or email worked before you hear it did.
 - If ${can.name} says a job is somebody else's, or doesn't know, don't ask again. Offer to call that job's PM or the sub, or just do it if they said so.
 - Ask ${can.name} only about jobs where they are the PM, or what they bring up. Every job's PM is listed below.

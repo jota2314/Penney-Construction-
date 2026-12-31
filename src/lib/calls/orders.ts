@@ -10,9 +10,10 @@ import { workDateAfter } from "@/lib/tomorrow/run";
 import { cameLine, cameOf, canDo, isBoss } from "./can";
 import { recentCalls, type CallRow } from "./log";
 import { askByText, canText } from "./texts";
-import { callVoice, canEmail, reachable, type Reach } from "./look";
+import { callVoice, canEmail, officePeople, reachable, type Reach } from "./look";
 import { sendAs } from "./send-as";
 import { brief, briefBoss, checkOrder, emailGate, spokenDay, type CallItem, type CanDo, type Order } from "./talk";
+import { listenFor } from "./main-words";
 import { placeCall } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -66,10 +67,11 @@ async function changeBoard(admin: Admin, can: CanDo, o: Order): Promise<string> 
   return `Done. ${o.who.length ? names(o.who) : row.name} is off ${o.job} for ${spokenDay(row.start_date)}.`;
 }
 
+
 type World = { ctx: Awaited<ReturnType<typeof planContext>>; people: Reach[]; voice: Awaited<ReturnType<typeof callVoice>>; today: string; workDate: string; ahead: string[] };
 async function lookAround(admin: Admin): Promise<World> {
   const today = todayET(), workDate = workDateAfter(today), ctx = await planContext(admin, { today, workDate }), ahead: string[] = [];
-  const [people, voice] = await Promise.all([reachable(admin, ctx), callVoice(admin)]);
+  const [known, office, voice] = await Promise.all([reachable(admin, ctx), officePeople(admin), callVoice(admin)]), people = [...known, ...office];
   for (let d = workDate; ahead.length < 6; d = workDateAfter(d)) ahead.push(d);
   return { ctx, people, voice, today, workDate, ahead };
 }
@@ -82,7 +84,7 @@ async function ring(admin: Admin, w: World, r: CallRow, key: string, slot: strin
   const text = [brief({ name: who.name, role: who.role, today: w.today, workDate: w.workDate, now: etTimeLabel(new Date()), items, days: w.ahead, from: confirm ? undefined : from }), boss && briefBoss(boss, { confirm, came: cameOf(await recentCalls(admin, w.today, 0), who.key) })].filter(Boolean).join("\n\n");
   const { data, error: e } = await admin.from("schedule_calls").insert({ slot, person_key: key, person_name: who.name, role: who.role, work_date: w.workDate, why, items, brief: text, can_do: boss, status: "calling" }).select("id").single();
   if (e) throw new Error(e.message);
-  try { const sid = await placeCall(who.phone, data.id as string, items.map((i) => i.job), w.voice); await admin.from("schedule_calls").update({ call_sid: sid }).eq("id", data.id); }
+  try { const sid = await placeCall(who.phone, data.id as string, boss ? listenFor(boss.jobs.map((j) => j.job), boss.people.map((p) => p.name)) : items.map((i) => i.job), w.voice, !!boss); await admin.from("schedule_calls").update({ call_sid: sid }).eq("id", data.id); }
   catch (err) { await admin.from("schedule_calls").update({ status: "failed", detail: err instanceof Error ? err.message.slice(0, 200) : "unknown", updated_at: new Date().toISOString() }).eq("id", data.id); throw err; }
   return data.id as string;
 }
@@ -195,7 +197,6 @@ export function takeOrders(admin: Admin, row: CallRow) {
   };
 }
 
-/** After a call: whatever they asked for that did not go out while they were talking. */
 /** His computer finished after he hung up: ring him with it, once, in working hours. Otherwise he hears it when he calls. */
 export async function computerCallBack(admin: Admin, id: string): Promise<string> {
   const { data: work, error } = await admin.from("computer_work").select("id,call_id,status,told_at,ended_at").eq("id", id).maybeSingle();
@@ -213,6 +214,7 @@ export async function computerCallBack(admin: Admin, id: string): Promise<string
   return "called";
 }
 
+/** After a call: whatever they asked for that did not go out while they were talking. */
 export async function runOrders(admin: Admin): Promise<{ called: number; texted: number; emailed: number; failed: number }> {
   const out = { called: 0, texted: 0, emailed: 0, failed: 0 }, at = new Date(), today = todayET(at);
   const rows = await recentCalls(admin, today, 0);
