@@ -13,7 +13,7 @@ export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"
 const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120, LAST_WORD = 2_500;
 
 export function startLine(o: {
-  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown) => Promise<string>; maxMs?: number;
+  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown, heard: number) => Promise<string>; news?: string[]; maxMs?: number;
   save?: (r: { notes: CallNote[]; turns: Turn[] }) => void; silence?: number; perChar?: number;
 }) {
   const { ws, items, model } = o, perChar = o.perChar ?? PER_CHAR, silence = o.silence ?? SILENCE;
@@ -64,6 +64,7 @@ export function startLine(o: {
     if (ending || closed) return;
     timer = setTimeout(() => {
       if (screened && !person) return hangUp("silent");
+      if (o.news?.length && person && !busy) return void go();
       if (++quiet >= 3) { say("I can't hear you, so I'll let you go. Bye."); return hangUp(notes.length ? "partly" : person ? "hung_up" : "silent"); }
       // He was already wrapping up and they have nothing to add.
       if (heldBack && askedMore(lastSaid)) { say(bye()); return hangUp(notes.length ? "partly" : "settled"); }
@@ -72,7 +73,8 @@ export function startLine(o: {
   };
 
   const dropGuess = () => { clearTimeout(guessTimer); ahead?.control.abort(); ahead = null; };
-  const around = () => [cutOff && `(They cut in. All they heard of your last words was: "${cutOff}")`, Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.)" : ""].filter(Boolean).join(" ");
+  /** What finished in the background goes in with their next words, or by itself when it goes quiet. */
+  const around = () => [o.news?.length && `(This just came in while you were talking. Tell them in a few words when there is room: ${o.news.join(" / ")})`, cutOff && `(They cut in. All they heard of your last words was: "${cutOff}")`, Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.)" : ""].filter(Boolean).join(" ");
   const compose = (before: string, heard: string): Record<string, unknown>[] => {
     const text = [before, heard].filter(Boolean).join(" ").trim();
     return [...results, ...(text ? [{ type: "text", text }] : [])];
@@ -98,6 +100,7 @@ export function startLine(o: {
       let early = ahead && heard && plainWords(ahead.heard) === plainWords(heard) && ahead.around === before ? ahead : null;
       if (early) { ahead = null; clearTimeout(guessTimer); } else dropGuess();
       const content = early?.content ?? compose(before, heard);
+      o.news?.splice(0);
       cutOff = "";
       if (content.length) messages.push({ role: "user", content });
       results = [];
@@ -142,7 +145,7 @@ export function startLine(o: {
             if (!r.note.words) answer = "Saved, but words was not something they said, so it does not count as a firm yes or no. Use their exact words.";
           }
         } else if (b.name === "do_it") {
-          answer = o.act ? await o.act(b.input).catch(() => "NOT DONE. Something broke on our end.") : "NOT DONE. Not on this call.";
+          answer = o.act ? await o.act(b.input, turns.filter((t) => t.by === "person").length).catch(() => "NOT DONE. Something broke on our end.") : "NOT DONE. Not on this call.";
           if (answer.startsWith("NOT DONE")) notDone = true;
         } else if (b.name === "end_call") { end = ((b.input as { outcome?: Outcome })?.outcome) ?? "partly"; answer = "Hanging up."; }
         results.push({ type: "tool_result", tool_use_id: b.id, content: answer });

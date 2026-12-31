@@ -19,6 +19,8 @@ interface SendEmailInput {
   threadId?: string;
   inReplyTo?: string;
   attachments?: Attachment[];
+  /** HTML that goes under the message in place of the company signature. */
+  signature?: string;
 }
 
 interface Attachment {
@@ -56,7 +58,7 @@ const EMAIL_SIGNATURE = `
 /**
  * Wrap email body text in clean HTML that looks like a normal Gmail email.
  */
-function wrapInHtml(body: string): string {
+function wrapInHtml(body: string, signature = EMAIL_SIGNATURE): string {
   // Convert plain text line breaks to HTML — keep it simple like Gmail
   const htmlBody = body
     .split("\n\n")
@@ -68,7 +70,7 @@ function wrapInHtml(body: string): string {
 <head><meta charset="UTF-8"></head>
 <body style="font-family: Arial, sans-serif;">
   ${htmlBody}
-  ${EMAIL_SIGNATURE}
+  ${signature}
 </body>
 </html>`;
 }
@@ -267,7 +269,7 @@ function encodeHeaderValue(value: string): string {
  * Supports HTML content and optional file attachments.
  */
 function buildRawEmail(input: SendEmailInput): string {
-  const htmlBody = wrapInHtml(input.body);
+  const htmlBody = wrapInHtml(input.body, input.signature);
 
   if (input.attachments && input.attachments.length > 0) {
     return buildMultipartEmail(input, htmlBody);

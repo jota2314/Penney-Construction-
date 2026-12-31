@@ -180,3 +180,14 @@ test("only the ones who run jobs get called names, and only on their own phone",
 test("our own job codes never reach the person an order goes to", () => {
   assert.equal(order({ kind: "email", who: ["E1"], text: "You're at Alder Street (J1) on Monday." }).order.text, "You're at Alder Street on Monday.");
 });
+test("news from the background rides with their next words, one time", async () => {
+  const news = []; const c = call([[text("Got it.")], [text("Vic is good for Monday.")], [text("Ok.")]], { news });
+  c.line.heard("Call Vic"); await wait(5); news.push("Vic: settled");
+  c.line.heard("And what about Birch"); await wait(5); c.line.heard("Fine then"); await wait(5);
+  assert.match(JSON.stringify(c.asked[1].at(-1)), /Vic: settled/); assert.equal(news.length, 0); assert.doesNotMatch(JSON.stringify(c.asked[2].at(-1)), /Vic: settled/); c.line.close();
+});
+test("when it goes quiet he brings the news himself", async () => {
+  const news = []; const c = call([[text("Got it.")], [text("Vic is good for Monday.")]], { news, silence: 30 });
+  c.line.heard("Call Vic"); await wait(5); news.push("Vic: settled"); await wait(40);
+  assert.match(c.said(), /Vic is good for Monday/); assert.doesNotMatch(c.said(), /still there/); c.line.close();
+});

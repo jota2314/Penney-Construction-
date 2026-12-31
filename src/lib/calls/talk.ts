@@ -289,7 +289,7 @@ export const DO_TOOL = {
       job: { type: "string", description: "The job code, like J1. Empty only for a call or email about no job." },
       line: { type: "string", description: "The board line code, like R3, for move and take_off. Otherwise empty." },
       day: { type: "string", description: "YYYY-MM-DD. For add and move, the new day. Otherwise empty." },
-      text: { type: "string", description: "For call or email: what to ask or tell that person, in full, with the job, the day and the facts. For add: the work in plain polite trade words under 90 characters, no people's names, because the homeowner reads it. Otherwise empty." },
+      text: { type: "string", description: "For call: what to ask or tell that person, in full, with the job, the day and the facts. For email: the email itself, written as the person you are talking to would write it, I and me, friendly, short and clean, with the job and the day. No hello and no goodbye, those are added. No jokes, no swearing, no dashes. For add: the work in plain polite trade words under 90 characters, no people's names, because the homeowner reads it. Otherwise empty." },
     },
     required: ["kind", "who", "job", "line", "day", "text"],
   },
@@ -303,6 +303,25 @@ export function doTool(can: CanDo) {
 }
 
 /** Nothing is done on a code we did not hand out. */
+/**
+ * No email leaves before they heard what it says and spoke again. heard is how many times they have spoken so far.
+ * Gives back what to tell him, or the order to go on with.
+ */
+export function emailGate() {
+  const held = new Map<string, { input: Record<string, unknown>; heard: number }>();
+  return (raw: unknown, heard: number): { hold: string } | { input: unknown } => {
+    const r = (raw ?? {}) as Record<string, unknown>;
+    if (r.kind !== "email") return { input: raw };
+    const who = String(Array.isArray(r.who) ? r.who[0] ?? "" : ""), was = held.get(who), words = text(r.text, 600);
+    if (was && (!words || plainWords(words) === plainWords(String(was.input.text)))) {
+      if (heard > was.heard) { held.delete(who); return { input: was.input }; }
+      return { hold: "NOT SENT YET. They have not answered you. Say what the email says, ask if you should send it, and wait." };
+    }
+    if (words) held.set(who, { input: { ...r, text: words }, heard });
+    return words ? { hold: `NOT SENT YET. Tell them who it goes to and what it says, short: "${words}" Then ask if you should send it. On their yes, use do_it again with kind email, the same person and text empty, and it sends exactly that. If they change something, use do_it with the whole new text.` } : { hold: "NOT SENT YET. Write in text what the email says." };
+  };
+}
+
 export function checkOrder(raw: unknown, can: CanDo, today: string, last: string): { order: Omit<Order, "id" | "at" | "status" | "result"> } | { error: string } {
   const r = (raw ?? {}) as Record<string, unknown>, kind = (["call", "text", "email", "add", "move", "take_off"] as const).find((k) => k === r.kind);
   if (!kind) return { error: "Unknown kind." };
@@ -331,13 +350,16 @@ const BUST = (name: string) => `${name} is in on the joke, so bust their balls t
 export function briefBoss(can: CanDo, o: { waiting?: string[]; came?: string[]; confirm?: string[] } = {}): string {
   return [
     `${can.name} runs jobs at Penney and gives you orders. When ${can.name} tells you to do something, do it with do_it, right then. Never answer that you can't call or email somebody on the list, and never hand the job back.`,
-    `- "Call Milton about it" means: do_it with kind call, that person, that job, and the question, and say you'll call him as soon as you hang up. Then go to the next thing.
+    `- "Call Milton about it" means: do_it with kind call, that person, that job, and the question, and say you're calling him now. It rings on another line while you two keep talking. Then go to the next thing.
+- Work while you talk. Don't wait to be asked twice: when something they say plainly needs a call, an email or a board change, offer it in a few words and do it on their yes. Several things at once is fine.
+- An email goes out right then from their own mailbox, with their name and signature, and can't be taken back. So use do_it with the words first. It holds the email. Read it to them in one short line and ask. On their yes, use do_it again with text empty, and only then is it sent. Never say you sent it or are sending it before that.
+- When something you started comes back while you talk, tell them what came of it. Never say a call or email worked before you hear it did.
 - If ${can.name} says a job is somebody else's, or doesn't know, don't ask again. Offer to call that job's PM or the sub, or just do it if they said so.
 - Ask ${can.name} only about jobs where they are the PM, or what they bring up. Every job's PM is listed below.
 - Board changes happen the moment you use do_it. If the person, job and day are clear, do it and say what you did in a few words. If one is unclear, ask that one thing first. Never guess.
 - If the tool says NOT DONE, tell them straight. Lines without an R code, like inspections and long plan steps, are on the board but can't be moved by phone. Say it like that right away, write it down, and never say you moved it.
 - Whether this is really ${can.name} is checked for you. Never question it or refuse an order over it.
-${can.people.some((p) => p.text) ? "- Texts and emails go out right after the call too. You can only text people marked text ok, because the rest have not agreed to it. Offer to call them instead." : "- Emails go out right after the call too. You can't text yet."} You only reach people on the list, never a client.
+${can.people.some((p) => p.text) ? "- Texts go out right after the call. You can only text people marked text ok, because the rest have not agreed to it. Offer to call them instead." : "- You can't text yet."} You only reach people on the list, never a client.
 - What you find out shows on the Job Board. Don't promise to call ${can.name} back with it.`,
     can.sure ? "" : `The phone company could not confirm this is really ${can.name}'s phone. Take the orders with do_it all the same. The tool holds them and calls ${can.name} right back to confirm, so say that.`,
     o.confirm?.length ? `Somebody just called you as ${can.name} and asked for this. You are calling ${can.name}'s own number to check. Say what was asked in a few words, and if they say yes, do each one with do_it:\n${o.confirm.map((l) => `- ${l}`).join("\n")}` : "",

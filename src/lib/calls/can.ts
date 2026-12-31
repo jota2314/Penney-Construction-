@@ -31,7 +31,8 @@ export function canDo(ctx: Awaited<ReturnType<typeof planContext>>, people: Reac
 
 /** What came of the calls this person had him make today. */
 export function cameOf(rows: CallRow[], key: string): string[] {
-  const mine = new Set(rows.filter((r) => r.person_key === key).map((r) => `ask-${r.id}`));
-  return rows.filter((r) => mine.has(r.slot)).slice(0, 8).map((r) =>
-    `${r.person_name}: ${r.status === "no_answer" || r.outcome === "voicemail" ? "did not pick up" : r.outcome ?? r.status}${(r.notes ?? []).map((n) => `\n  ${n.job} ${noteLine(n, r.person_name, "")}`).join("")}`);
+  const mine = new Set(rows.filter((r) => r.person_key === key).map((r) => r.id));
+  return rows.filter((r) => r.slot.startsWith("ask-") && mine.has(r.slot.slice(4, 40))).slice(0, 8).map(cameLine);
 }
+export const cameLine = (r: CallRow) =>
+    `${r.person_name}: ${r.status === "no_answer" || r.outcome === "voicemail" ? "did not pick up" : r.outcome ?? r.status}${(r.notes ?? []).map((n) => `\n  ${n.job} ${noteLine(n, r.person_name, "")}`).join("")}`;

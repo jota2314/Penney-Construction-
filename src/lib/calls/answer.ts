@@ -64,12 +64,14 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
     const { error: e } = await admin.from("schedule_calls").update({ ...fields, updated_at: new Date().toISOString() }).eq("id", row.id);
     if (e) console.error("[calls] save failed", e.message);
   };
+  const orders = takeOrders(admin, row);
   const line = startLine({
-    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: takeOrders(admin, row), model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
+    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news: orders?.news, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
     calledIn, hello: row.person_key === "voice-test" ? openingTry(me, told) : calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : me, told) : row.slot.startsWith("ask-") ? openingAsked(me, row.why.split(" ")[0], told) : row.slot.startsWith("back-") ? openingBack(me, told) : !row.items.length ? openingOffer(me, row.can_do?.waiting, told) : opening(me, told),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });
   const saved = line.finished.then(async (r) => {
+    await orders?.finish();
     await update({
       status: "done", outcome: r.outcome, notes: r.notes, transcript: r.turns,
       detail: r.trouble.length ? r.trouble.join(" | ").slice(0, 500) : null,
