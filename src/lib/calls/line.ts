@@ -1,4 +1,4 @@
-import { addNote, CALL_911, checkNote, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
+import { addNote, CALL_911, checkNote, isEcho, phoneRobot, screenerLine, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
 
 /**
  * One live conversation: words in from the phone, Claude's words out as they
@@ -8,12 +8,12 @@ export type Block = { type: string; text?: string; id?: string; name?: string; i
 export type Message = { role: "user" | "assistant"; content: string | Block[] | Record<string, unknown>[] };
 export type Model = (messages: Message[], onText: (t: string) => void, signal: AbortSignal) => Promise<Block[]>;
 export interface Socket { send(data: string): void; close(code?: number): void }
-export interface LineResult { outcome: Outcome | "hung_up" | "failed"; notes: CallNote[]; turns: Turn[]; trouble: string[]; waits: number[] }
+export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"; notes: CallNote[]; turns: Turn[]; trouble: string[]; waits: number[] }
 
-const PER_CHAR = 68, SILENCE = 9_000;
+const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000;
 
 export function startLine(o: {
-  ws: Socket; items: CallItem[]; hello: string; model: Model; maxMs?: number;
+  ws: Socket; items: CallItem[]; hello: string; name?: string; model: Model; maxMs?: number;
   save?: (r: { notes: CallNote[]; turns: Turn[] }) => void; silence?: number; perChar?: number;
 }) {
   const { ws, items, model } = o, perChar = o.perChar ?? PER_CHAR, silence = o.silence ?? SILENCE;
@@ -22,6 +22,8 @@ export function startLine(o: {
   let notes: CallNote[] = [], outcome: LineResult["outcome"] | null = null, closed = false, ending = false;
   let results: Record<string, unknown>[] = [], cutOff = "";
   const pending: string[] = [];
+  /** A phone answered for them, no person yet. Their echo, once heard, means nothing cuts in any more. */
+  let screened = false, person = false, echo = false, lastSaid = "";
   let running: AbortController | null = null, speakingUntil = 0, quiet = 0, timer: ReturnType<typeof setTimeout> | undefined;
   const startedAt = Date.now();
   let done!: (r: LineResult) => void;
@@ -36,15 +38,16 @@ export function startLine(o: {
     // Let the goodbye finish playing first.
     setTimeout(() => { out({ type: "end" }); setTimeout(finish, 1500 * Math.min(1, perChar)); }, Math.max(0, speakingUntil - Date.now()) + 400 * Math.min(1, perChar));
   };
-  const say = (t: string, interruptible = true) => { out({ type: "text", token: t, last: true, interruptible }); played(t); turns.push({ by: "agent", text: t }); };
+  const say = (t: string, interruptible = true) => { out({ type: "text", token: t, last: true, interruptible: interruptible && !echo }); lastSaid = t; played(t); turns.push({ by: "agent", text: t }); };
   /** Twilio never reports silence, so it is timed here. */
   const listen = () => {
     clearTimeout(timer);
     if (ending || closed) return;
     timer = setTimeout(() => {
-      if (++quiet >= 3) { say("I can't hear you, so I'll let you go. Bye."); return hangUp(notes.length ? "partly" : "failed"); }
+      if (screened && !person) return hangUp("silent");
+      if (++quiet >= 3) { say("I can't hear you, so I'll let you go. Bye."); return hangUp(notes.length ? "partly" : person ? "hung_up" : "silent"); }
       say(quiet === 1 ? "Hey, you still there?" : "Hello? Can you hear me?"); listen();
-    }, Math.max(0, speakingUntil - Date.now()) + silence);
+    }, Math.max(0, speakingUntil - Date.now()) + (screened && !person ? SCREEN_WAIT * Math.min(1, silence / SILENCE) : silence));
   };
 
   async function reply() {
@@ -61,7 +64,7 @@ export function startLine(o: {
       const onText = (t: string) => {
         if (control.signal.aborted || closed || !t) return;
         if (!spoken && heard) waits.push(Date.now() - heardAt);
-        spoken += t; played(t); out({ type: "text", token: t, last: false, interruptible: true });
+        spoken += t; lastSaid = spoken; played(t); out({ type: "text", token: t, last: false, interruptible: !echo });
       };
       for (let tries = 0; tries < 2 && !blocks; tries++) {
         try { blocks = await model(messages, onText, control.signal); }
@@ -119,8 +122,26 @@ export function startLine(o: {
     heard(said: string) {
       const t = said.trim().slice(0, 1500);
       if (!t || ending || closed) return;
-      quiet = 0; clearTimeout(timer); turns.push({ by: "person", text: t });
+      quiet = 0; clearTimeout(timer);
+      if (person && isEcho(t, lastSaid, !!cutOff)) {
+        echo = true;
+        // Nobody spoke. If it cut the agent off, finish the thought; if not, just wait for them.
+        if (!cutOff) { if (!busy) listen(); return; }
+        pending.push(`(That was your own voice coming back off their speaker, not them. It cut you off after "${cutOff}". Finish what you were saying, briefly.)`);
+        cutOff = "";
+        return void go();
+      }
+      turns.push({ by: "person", text: t });
       if (someoneHurt(t)) { running?.abort(); say(CALL_911, false); return hangUp("emergency"); }
+      if (!person) {
+        const robot = phoneRobot(t, screened);
+        if (robot === "voicemail") return hangUp("voicemail");
+        if (robot === "screener") { screened = true; say(screenerLine(o.name ?? "you"), false); return listen(); }
+        if (robot === "hold") { screened = true; return listen(); }
+        person = true;
+        // They never heard the opening, the screener did. It has to be said to them.
+        if (screened) { say(o.hello, false); return listen(); }
+      }
       pending.push(t); running?.abort(); void go();
     },
     /** They are talking right now. */

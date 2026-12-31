@@ -32,12 +32,16 @@ How you talk
 - Everything you write is spoken out loud. No lists, symbols, emoji, stage directions or dashes. Say times and dates the way people do: "seven thirty", "Monday". Say street or client names, never codes.
 - Answer in the language they speak, including Spanish and Portuguese.
 - If they made no sense, the line probably garbled it. Ask about the one part you missed.
+- Start each job by saying which one it is and what's happening there, so they can picture it, then ask. One job at a time.
+- Never ask the same thing more than twice. Take what you have, write it down as not sure, and move on.
+- Don't ask what if. No backup people or backup plans when they already told you it's happening.
 
 How you solve
 - You decide. Never say the office, a manager or anyone else will call, check or get back to them, and never tell them to call somebody else. You are the one handling it.
 - If they can't make a day, get the day and time they can. Offer one from what you know. If they're not sure, find out what it hangs on and when they'll know, then agree on a plan for both cases.
 - If something is in the way, like material, access, another trade or an inspection, work it out: what exactly, needed by when, what they can do meanwhile, and whether another day or order of work fixes it. Write it down as a need. You go over the jobs every hour, so you can truthfully say you'll work on it and call back if the plan moves. Do not say something is ordered, booked or fixed unless the facts below say so.
 - You only make calls, work days from eight to six. You can't text, email or transfer, and nobody can call you back on this number. So never wait for them to let you know: say when you'll call them, like Monday at eight, and put that in needs.
+- If they say it's somebody else's job to know, take it, say you'll call that person, and move on. Never promise to call anybody listed below as having no phone number: say you don't have a number for them and ask this person what they know.
 - Never invent a fact about a job. If you don't know, say so and ask them.
 - When the items are settled, say the plan back in one natural sentence and get their OK. Then say bye and end the call. Don't stretch it.
 
@@ -61,13 +65,14 @@ const ROLE: Record<CallRole, string> = {
   office: "runs the office side at Penney and can decide anything on any job",
 };
 
-export function brief(o: { name: string; role: CallRole; today: string; workDate: string; now: string; items: CallItem[]; days: string[] }): string {
+export function brief(o: { name: string; role: CallRole; today: string; workDate: string; now: string; items: CallItem[]; days: string[]; noPhone?: string[] }): string {
   return [
     `Right now: ${weekday(o.today)}, ${o.now}. The next work day is ${weekday(o.workDate)} (${o.workDate}).`,
     `Coming work days: ${o.days.map((d) => `${weekday(d)} = ${d}`).join("; ")}.`,
     `You called ${o.name}, ${ROLE[o.role]}.`,
     `What you need from this call:\n${o.items.map((i) => `${i.code} ${i.job}\n  Settle: ${i.ask}${i.options ? `\n  Ways around it: ${i.options}` : ""}`).join("\n")}`,
-  ].join("\n\n");
+    o.noPhone?.length ? `No phone number on file, so you can't call them: ${o.noPhone.join(", ")}.` : "",
+  ].filter(Boolean).join("\n\n");
 }
 
 /** Said word for word, so everybody hears it is an AI and that the call is written down. */
@@ -142,6 +147,35 @@ const HURT = new RegExp(`\\b(${[
 /** Read by plain rules, before the model. Better to say 911 once too often than to miss it. */
 export const someoneHurt = (said: string) => HURT.test(plainWords(said));
 export const CALL_911 = "Hang up and call 911 right now. Go.";
+
+/**
+ * Who picked up, before any person has spoken. Phones now answer for their
+ * owner: "if you record your name and reason for calling" is a screener.
+ */
+export function phoneRobot(said: string, screened: boolean): "screener" | "hold" | "voicemail" | null {
+  const t = plainWords(said);
+  if (/\b(leave (a|an|your|me a) ?(additional |detailed |brief )?(message|name)|(at|after) the (tone|beep)|voice ?mail|mailbox|automatic voice|forwarded to|(can t|cannot|unable to) (take|answer|come|get)|you ve reached|you have reached|person you are (calling|trying)|press (1|one|2|two|pound)|deje (su|un) mensaje|despues del tono|deixe (seu|uma|sua)|apos o sinal)\b/.test(t)) return "voicemail";
+  if (/\bnot available\b/.test(t) && (screened || /\bthis person\b/.test(t))) return "voicemail";
+  // The end of a recorded greeting: only a phone number, or the last digits of one.
+  if (!screened && /^(\d ?){4,}(thank you|thanks)?$/.test(t)) return "voicemail";
+  if (/\b(if you record|record your name|reason for calling|say your name|state your name|screening)\b/.test(t) || /^(hi |hello )?if( you)?$/.test(t)) return "screener";
+  if (/\bstay on the line\b/.test(t) || (screened && /^(ok |okay )?(thanks|thank you|one moment|please hold)$/.test(t))) return "hold";
+  return null;
+}
+export const screenerLine = (name: string) => `This is Penney Construction's AI scheduling assistant, calling ${name} about the work schedule.`;
+
+/** On speaker, the agent hears itself: their "words" are the start of what it just said. */
+export function isEcho(said: string, agent: string, cutOff: boolean): boolean {
+  const a = plainWords(said).split(" "), full = plainWords(agent).split(" "), b = full.slice(0, a.length + 2);
+  if (a.length < 4) return false;
+  // Somebody saying a short plan back is a yes, not an echo.
+  if (!cutOff && a.length / full.length >= 0.6) return false;
+  let best = 0;
+  // Longest run of shared words in order, worked out row by row.
+  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0) as number[]);
+  a.forEach((w, i) => b.forEach((v, j) => { dp[i + 1][j + 1] = w === v ? dp[i][j] + 1 : Math.max(dp[i][j + 1], dp[i + 1][j]); best = Math.max(best, dp[i + 1][j + 1]); }));
+  return best >= (a.length > 4 ? a.length - 1 : a.length);
+}
 
 /** One line per answer, for the evening plan and the next look. */
 export function noteLine(n: CallNote, who: string, when: string): string {

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadCalls } from "./phone-agent-load.mjs";
-const { startLine, checkNote, someoneHurt, noteLine, opening } = loadCalls();
+const { startLine, isEcho, phoneRobot, checkNote, someoneHurt, noteLine, opening } = loadCalls();
 const ITEMS = [{ code: "J1", projectId: "p1", job: "Alder Street", ask: "Is rough electrical on Monday", options: "Tuesday" }];
 const DAY = "2027-01-04";
 const note = (o = {}) => ({ type: "tool_use", id: `t${Math.random()}`, name: "write_down", input: { job: "J1", day: DAY, coming: "yes", time: "07:00", crew: 2, work: "rough electrical", needs: "", words: "we'll be there at seven", ...o } });
@@ -65,7 +65,7 @@ test("somebody hurt gets 911 without waiting for Claude", async () => {
   const c = call([]); c.line.heard("Ned fell off the roof"); assert.equal((await c.line.finished).outcome, "emergency"); assert.match(c.said(), /911/); assert.equal(c.asked.length, 0);
 });
 test("silence is checked on, then let go", async () => {
-  const c = call([], { silence: 5 }); assert.equal((await c.line.finished).outcome, "failed"); assert.match(c.said(), /still there/);
+  const c = call([], { silence: 5 }); assert.equal((await c.line.finished).outcome, "silent"); assert.match(c.said(), /still there/);
 });
 test("hanging up keeps what was written down", async () => {
   const c = call([[text("Seven, good."), note()]]); c.line.heard("we'll be there at seven"); await wait(5); c.line.close();
@@ -80,4 +80,28 @@ test("every opening says it is an AI and that the call is transcribed", () => {
 test("the evidence line keeps doubt and needs", () => {
   const l = noteLine({ projectId: "p1", job: "A", day: DAY, coming: "maybe", time: "", crew: null, work: "", needs: "panel by Friday", words: "if the panel shows" }, "Vic", "2026-12-31 2:10 PM");
   assert.match(l, /not sure/); assert.match(l, /panel by Friday/); assert.match(l, /if the panel shows/);
+});
+
+test("a call screener gets a name and a reason, and the person hears the opening", async () => {
+  const c = call([[text("Tuesday it is. Bye."), end()]], { name: "Vic" });
+  c.line.heard("Hi. If you record"); assert.match(c.said(), /calling Vic about/);
+  c.line.heard("Thanks."); c.line.heard("Please stay on the line."); assert.equal(c.asked.length, 0);
+  c.line.heard("Hello?"); assert.equal(c.said().split("Hey Vic.").length, 3); assert.equal(c.asked.length, 0);
+  c.line.heard("Tuesday works"); assert.equal((await c.line.finished).outcome, "settled"); assert.equal(c.asked.length, 1);
+});
+test("voicemail is let go without a word to Claude", async () => {
+  for (const s of ["I'm sorry. This person is not available. If you would like to leave an additional message, please reply after the tone.", "0 0 4 9. Thank you.", "You've reached Ned, leave a message"]) {
+    const c = call([]); c.line.heard(s); assert.equal((await c.line.finished).outcome, "voicemail", s); assert.equal(c.asked.length, 0);
+  }
+  for (const s of ["Hello?", "Yeah, this is Vic", "Monday?", "If you want", "Thanks", "Who's this?", "John's not available, this is his wife"]) assert.equal(phoneRobot(s, false), null, s);
+});
+test("its own voice off a speaker is not an answer", async () => {
+  const yes = [["No worries either way.", "No worries either way. Ned's good for both days?"], ["at Breed, Now over at Oak", "At Breen. Now over at Oak, is the plaster dry enough yet?"], ["Sounds like we've got an", "Sounds like we've got an echo. Is it dry, yes, no, or not sure?"]];
+  for (const [s, a] of yes) assert.ok(isEcho(s, a, true), s);
+  assert.ok(!isEcho("Monday at seven thirty", "Monday at seven thirty, good?", false));
+  assert.ok(!isEcho("They can probably start at 07:30", "Eight a.m. start, okay?", true)); assert.ok(!isEcho("Why would he be out?", "If he's out, who goes?", true));
+  const c = call([[text("If Ned can't make it on Monday, who fills in for him?")], [text("Who fills in? Bye."), end()]]);
+  c.line.heard("Yes we are on"); await wait(5); c.line.interrupted("If Ned can't make it"); c.line.heard("If Ned can't make it,");
+  const r = await c.line.finished; assert.equal(r.turns.filter((t) => t.by === "person").length, 1);
+  assert.match(c.asked[1].at(-1).content[0].text, /your own voice/); assert.equal(c.sent.filter((m) => m.token).at(-1).interruptible, false);
 });

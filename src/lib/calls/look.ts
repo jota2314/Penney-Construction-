@@ -17,7 +17,7 @@ type Admin = ReturnType<typeof createAdminClient>;
 export type CallMode = "off" | "jorge" | "team";
 export const MODE_KEY = "schedule_calls_mode";
 const OPEN_HOUR = 8, CLOSE_HOUR = 18;
-const CALLS_A_LOOK = 8, CALLS_A_DAY = 3, ITEMS_A_CALL = 4, GAP_MS = 50 * 60_000;
+const CALLS_A_LOOK = 8, CALLS_A_DAY = 3, ITEMS_A_CALL = 3, GAP_MS = 50 * 60_000, MISSED_GAP_MS = 110 * 60_000;
 const MODEL = "claude-sonnet-5-6";
 
 export async function callMode(admin: Admin): Promise<CallMode> {
@@ -45,8 +45,10 @@ Find what is really open:
 - A job that is quiet for a good reason needs no call. No calls at all is a fine answer.
 
 Pick the calls:
-- One call per person, with everything you need from them in it, 4 jobs at most, most urgent first. Call the person who actually knows: the sub about his own day, the lead about the crew, the project manager when nobody else can say.
+- One call per person, with everything you need from them in it, 3 jobs at most, most urgent first. Call the person who actually knows: the sub about his own day, the lead about the crew, the project manager when nobody else can say.
 - Only people in the WHO CAN BE CALLED list, by code.
+- A question about a job goes to that job's own project manager or lead, not to the office. Never ask one manager about another manager's job.
+- When a phone call line says we told somebody we would call at a time, and that time is now or has passed, that call comes first.
 - Someone who did not pick up can be tried again. Someone who already settled it is left alone unless something changed.
 
 What you write for each job, using its code:
@@ -115,6 +117,16 @@ export async function closeOldCalls(admin: Admin, rows: CallRow[]) {
   }
 }
 
+/** When it goes over the jobs next, for the page. */
+export function nextRound(at = new Date()): { date: string; hour: number } {
+  const today = todayET(at), { hour, minute } = etParts(at);
+  if (workDateAfter(addDays(today, -1)) === today) {
+    const next = hour < OPEN_HOUR ? OPEN_HOUR : minute < 5 ? hour : hour + 1;
+    if (next < CLOSE_HOUR) return { date: today, hour: next };
+  }
+  return { date: workDateAfter(today), hour: OPEN_HOUR };
+}
+
 export interface LookResult { skipped?: string; called: string[]; noPhone: string[]; failed: string[] }
 
 /** One look over every job, then the calls it takes. now = somebody pressed the button. */
@@ -140,7 +152,7 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
     const mine = todays.filter((r) => r.person_key === key);
     if (mine.some((r) => r.status === "calling" || r.status === "talking" || r.status === "planned")) return false;
     if (o.now && key === "jorge") return mine.length < 15;
-    return mine.length < CALLS_A_DAY && mine.every((r) => at.getTime() - Date.parse(r.created_at) > GAP_MS);
+    return mine.length < CALLS_A_DAY && mine.every((r) => at.getTime() - Date.parse(r.created_at) > (r.status === "no_answer" || r.outcome === "voicemail" || r.outcome === "silent" ? MISSED_GAP_MS : GAP_MS));
   };
   const people = (await reachable(admin, mode, ctx)).filter((p) => !stopped.has(p.key));
   const free = people.filter((p) => rested(p.key));
@@ -164,6 +176,7 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
 
   const days: string[] = [];
   for (let d = workDate; days.length < 6; d = workDateAfter(d)) days.push(d);
+  const noPhone = people.filter((p) => !p.phone && p.role !== "sub").map((p) => p.name);
   const jobOf = new Map(ctx.jobs.map((j) => [j.ref, j]));
   const slot = o.now ? `now-${at.toISOString().slice(0, 16)}` : `${today}T${hour}`;
   const result: LookResult = { called: [], noPhone: [], failed: [] };
@@ -182,7 +195,7 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
     if (!who.phone) { result.noPhone.push(who.name); continue; }
     const { data, error } = await admin.from("schedule_calls").insert({
       slot, person_key: who.key, person_name: who.name, role: who.role, work_date: workDate, why: c.why.slice(0, 300), items,
-      brief: brief({ name: who.name, role: who.role, today, workDate, now: etTimeLabel(at), items, days }), status: "calling",
+      brief: brief({ name: who.name, role: who.role, today, workDate, now: etTimeLabel(at), items, days, noPhone }), status: "calling",
     }).select("id").single();
     if (error) { if (error.code === "23505") continue; throw new Error(error.message); }
     try {

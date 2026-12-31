@@ -45,7 +45,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
     if (e) console.error("[calls] save failed", e.message);
   };
   const line = startLine({
-    ws, items: row.items, model, maxMs: (TALK_SECONDS - 15) * 1000,
+    ws, items: row.items, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
     hello: opening(row.person_name.split(/\s+/)[0], row.work_date, row.role === "sub" ? "Hablo español también." : null),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });

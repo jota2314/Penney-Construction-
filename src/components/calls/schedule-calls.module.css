@@ -1,0 +1,10 @@
+/* Extension cords from the robot to each person. Lit while they talk, unplugged when they missed it. */
+.cord { fill: none; stroke-linecap: round; transition: stroke 400ms, opacity 400ms; }
+.current { stroke-dasharray: 3 26; animation: flow 900ms linear infinite; }
+.ring { stroke-dasharray: 2 12; animation: flow 1600ms linear infinite; }
+@keyframes flow { from { stroke-dashoffset: 58; } to { stroke-dashoffset: 0; } }
+.bar { transform-origin: center; animation: talk 900ms ease-in-out infinite; }
+@keyframes talk { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+.shake { animation: shake 1400ms ease-in-out infinite; }
+@keyframes shake { 0%, 55%, 100% { transform: rotate(0); } 10%, 30%, 50% { transform: rotate(-7deg); } 20%, 40% { transform: rotate(7deg); } }
+@media (prefers-reduced-motion: reduce) { .current, .ring, .bar, .shake { animation: none; } .bar { transform: scaleY(0.6); } }

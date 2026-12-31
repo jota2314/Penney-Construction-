@@ -13,6 +13,7 @@ const CASES = {
   material: ["Vic", "sub", [J("J1", "Alder Street", "Is rough electrical starting Monday, what time, how many guys.", "Tuesday or Wednesday also work. The second floor is open and ready.")], "You are Vic, an electrician. You can't start Monday because the main panel isn't on site. You could rough in the second floor without it if asked. You'd be there at 7:30 with one helper. Short, a bit gruff."],
   cant: ["Otto", "sub", [J("J1", "Birch Lane", "Is the shower tile going in Monday, and is it done by Wednesday.", "Tuesday works. The plumber's trim is Thursday, so tile has to finish Wednesday.")], "You are Otto, a tile setter. You can't do Monday, you're stuck on another job. You won't offer another day unless asked. Tuesday at 8 works, two days of work. You ask when you'll get paid for the last job."],
   office: ["Jorge", "office", [J("J1", "Alder Street", "Who is on site Monday. The electrician has not confirmed.", "John is free Monday."), J("J2", "Cedar Court", "Is the insulation inspection booked, and for what day.", "Board hanging can slide to Wednesday.")], "You are Jorge, you run the office at a builder. You're impatient and test the agent. First say you have no idea who's at Alder, ask what it suggests, then agree to its idea. The inspection is Tuesday at 10. Short answers."],
+  pointing: ["Rob", "pm", [J("J1", "Alder Street", "Is framing on Monday with Ned and Vic, and what time.", ""), J("J2", "Birch Lane", "Is the plaster dry enough to prime Monday.", "Prime only the dry areas.")], "You are Rob, a project manager. Framing is on, 7:30, but you never say who. Birch Lane is Hank's job, tell the agent to call Hank about it. You get annoyed if asked what if questions."],
   spanish: ["Ramiro", "sub", [J("J1", "Cedar Court", "Is plaster on the second floor Monday, what time, how many people.", "Tuesday works.")], "Eres Ramiro, yesero. Solo hablas español. No sabes si puedes ir el lunes, depende de si se seca la primera capa; lo sabes el domingo. Si no, el martes a las 8 con dos personas."],
   upset: ["Dan", "sub", [J("J1", "Elm Avenue", "Is siding going Monday.", "")], "You are Dan. You hate robots and ask to talk to a real person in the office. If the agent handles it well you say Monday at 8, three guys. Otherwise you hang up saying don't call me again."],
 };
@@ -29,7 +30,7 @@ function claude(model, system, prompt, effort) {
 }
 async function run(name) {
   const [who, role, items, persona] = CASES[name], hello = opening(who, workDate, role === "sub" ? "Hablo español también." : null);
-  const system = `${TALKER}\n\n${brief({ name: who, role, today, workDate, now: "1:15 PM", items, days })}${FORMAT}`;
+  const system = `${TALKER}\n\n${brief({ name: who, role, today, workDate, now: "1:15 PM", items, days, noPhone: ["Hank"] })}${FORMAT}`;
   let line, turnsLeft = 9;
   const said = [`AGENT: ${hello}`];
   const person = async () => {

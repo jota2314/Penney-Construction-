@@ -4,13 +4,13 @@ import { revalidatePath } from "next/cache";
 import { getUser } from "@/lib/auth/get-user";
 import { isJorge } from "@/lib/auth/role-access";
 import { recentCalls, type CallRow } from "@/lib/calls/log";
-import { callMode, closeOldCalls, jorgePhone, lookAndCall, MODE_KEY, type CallMode, type LookResult } from "@/lib/calls/look";
+import { callMode, closeOldCalls, jorgePhone, lookAndCall, nextRound, MODE_KEY, type CallMode, type LookResult } from "@/lib/calls/look";
 import { phoneMissing, usPhone } from "@/lib/calls/twilio";
 import { todayET } from "@/lib/sub-portal/et-day";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-export type CallView = Pick<CallRow, "id" | "created_at" | "person_name" | "why" | "status" | "outcome" | "items" | "notes" | "transcript" | "detail">;
-export interface CallsData { mode: CallMode; missing: string[]; phoneEnd: string | null; calls: CallView[] }
+export type CallView = Pick<CallRow, "id" | "created_at" | "person_key" | "role" | "person_name" | "why" | "status" | "outcome" | "items" | "notes" | "transcript" | "detail">;
+export interface CallsData { mode: CallMode; missing: string[]; phoneEnd: string | null; today: string; next: { date: string; hour: number }; calls: CallView[] }
 
 async function jorge() {
   const user = await getUser();
@@ -27,9 +27,9 @@ export async function getScheduleCalls(): Promise<CallsData | null> {
   if (profiles.error) throw new Error(profiles.error.message);
   if (!phoneMissing().length) await closeOldCalls(admin, rows);
   return {
-    mode, missing: phoneMissing(), phoneEnd: jorgePhone(profiles.data ?? [])?.slice(-4) ?? null,
-    calls: rows.slice(0, 40).map(({ id, created_at, person_name, why, status, outcome, items, notes, transcript, detail }) =>
-      ({ id, created_at, person_name, why, status, outcome, items, notes, transcript, detail })),
+    mode, today: todayET(), next: nextRound(), missing: phoneMissing(), phoneEnd: jorgePhone(profiles.data ?? [])?.slice(-4) ?? null,
+    calls: rows.slice(0, 40).map(({ id, created_at, person_key, role, person_name, why, status, outcome, items, notes, transcript, detail }) =>
+      ({ id, created_at, person_key, role, person_name, why, status, outcome, items, notes, transcript, detail })),
   };
 }
 

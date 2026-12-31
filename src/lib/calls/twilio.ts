@@ -43,8 +43,8 @@ function callXml(callId: string, hints: string[]): string {
     // Version 4 with a low steadiness number: more life and up and down in the voice.
     voice: "UgBBYS2sOqTuMpoF3BR0-v4-0.35_0.8", elevenlabsTextNormalization: "on",
     transcriptionLanguage: "multi", transcriptionProvider: "Deepgram", speechModel: "nova-3-general",
-    speechTimeout: "700", partialPrompts: "true", interruptible: "speech", interruptSensitivity: "medium",
-    ignoreBackchannel: "true", reportInputDuringAgentSpeech: "none",
+    speechTimeout: "600", partialPrompts: "true", interruptible: "speech", interruptSensitivity: "medium",
+    ignoreBackchannel: "true", echoPromptFiltering: "true", reportInputDuringAgentSpeech: "none",
     hints: hints.map((h) => h.replace(/[^\p{L}\p{N} ]/gu, " ").trim()).filter(Boolean).slice(0, 20).join(","),
   }).filter(([, v]) => v).map(([k, v]) => `${k}="${xml(v)}"`).join(" ");
   return `<Response><Connect><ConversationRelay ${attrs}><Parameter name="call" value="${xml(callId)}"/></ConversationRelay></Connect></Response>`;
