@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadCalls } from "./phone-agent-load.mjs";
-const { startLine, TALKER, TOOLS, DO_TOOL, brief, briefIn, briefBoss, checkOrder, opening, openingIn, openingOffer, openingBack } = loadCalls();
+const { askedMore, startLine, TALKER, TOOLS, DO_TOOL, brief, briefIn, briefBoss, checkOrder, opening, openingIn, openingOffer, openingBack } = loadCalls();
 const cwd = mkdtempSync(path.join(os.tmpdir(), "phone-"));
 const today = "2026-12-31", workDate = "2027-01-04", days = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07"];
 const J = (code, job, ask, options = "") => ({ code, projectId: code, job, ask, options });
@@ -65,7 +65,7 @@ async function run(name) {
     const words = r.text.split("\n").filter((l) => !l.startsWith("TOOL ")).join(" ").trim();
     const blocks = [...(words ? [{ type: "text", text: words }] : []), ...r.text.split("\n").filter((l) => l.startsWith("TOOL ")).map((l) => ({ type: "tool_use", id: String(Math.random()), ...JSON.parse(l.slice(5)) }))];
     if (words) { onText(words); said.push(`AGENT: ${words}`); }
-    if (words && !blocks.some((b) => b.name === "end_call")) setTimeout(person, 20);
+    if (words && (askedMore(words) || !blocks.some((b) => b.name === "end_call"))) setTimeout(person, 20);
     return blocks;
   };
   line = startLine({ ws: { send() {}, close() {} }, items, hello, calledIn, act, model, perChar: 0, silence: 90_000 });

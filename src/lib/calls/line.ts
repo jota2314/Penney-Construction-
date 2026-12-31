@@ -1,4 +1,4 @@
-import { addNote, CALL_911, checkNote, isEcho, phoneRobot, plainWords, screenerLine, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
+import { addNote, askedMore, CALL_911, checkNote, isEcho, onlyBye, phoneRobot, plainWords, saidBye, screenerLine, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
 
 /**
  * One live conversation: words in from the phone, Claude's words out as they
@@ -10,7 +10,7 @@ export type Model = (messages: Message[], onText: (t: string) => void, signal: A
 export interface Socket { send(data: string): void; close(code?: number): void }
 export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"; notes: CallNote[]; turns: Turn[]; trouble: string[]; waits: number[] }
 
-const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120;
+const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120, LAST_WORD = 2_500;
 
 export function startLine(o: {
   ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown) => Promise<string>; maxMs?: number;
@@ -28,6 +28,8 @@ export function startLine(o: {
   /** A phone answered for them, no person yet. Their echo, once heard, means nothing cuts in any more. */
   let screened = false, person = !!o.calledIn, echo = false, lastSaid = "";
   let busy = false;
+  /** A normal goodbye was said. Until the line drops, they can still get a word in. */
+  let hanging: ReturnType<typeof setTimeout> | undefined, heldBack = 0, timeUp = false;
   let running: AbortController | null = null, speakingUntil = 0, quiet = 0, timer: ReturnType<typeof setTimeout> | undefined;
   const startedAt = Date.now();
   let done!: (r: LineResult) => void;
@@ -35,12 +37,25 @@ export function startLine(o: {
 
   const out = (m: object) => { if (!closed) ws.send(JSON.stringify(m)); };
   const played = (t: string) => { speakingUntil = Math.max(speakingUntil, Date.now()) + t.length * perChar; };
-  const finish = () => { if (closed) return; closed = true; clearTimeout(timer); clearTimeout(cap); dropGuess(); running?.abort(); done({ outcome: outcome ?? "hung_up", notes, turns, trouble, waits }); };
-  const hangUp = (why: LineResult["outcome"]) => {
+  const finish = () => { if (closed) return; closed = true; clearTimeout(timer); clearTimeout(cap); clearTimeout(hanging); dropGuess(); running?.abort(); done({ outcome: outcome ?? "hung_up", notes, turns, trouble, waits }); };
+  const drop = () => { hanging = undefined; out({ type: "end" }); setTimeout(finish, 1500 * Math.min(1, perChar)); };
+  /** gently: leave them a moment to say bye back, or "wait, one more thing". */
+  const hangUp = (why: LineResult["outcome"], gently = false) => {
     if (ending) return;
     ending = true; outcome = why; clearTimeout(timer);
     // Let the goodbye finish playing first.
-    setTimeout(() => { out({ type: "end" }); setTimeout(finish, 1500 * Math.min(1, perChar)); }, Math.max(0, speakingUntil - Date.now()) + 400 * Math.min(1, perChar));
+    const wait = Math.max(0, speakingUntil - Date.now()) + (gently ? LAST_WORD : 400) * Math.min(1, perChar);
+    if (gently) hanging = setTimeout(drop, wait); else setTimeout(drop, wait);
+  };
+  const bye = () => `Thanks${o.name ? ` ${o.name}` : ""}, take care. Bye.`;
+  /** Why he can't hang up yet, in words for him. Empty when he may. */
+  const notYet = (why: Outcome, spoken: string): string => {
+    if (heldBack >= 2 || (why !== "settled" && why !== "partly")) return "";
+    let i = turns.length;
+    while (i > 0 && turns[i - 1].by === "agent") i--;
+    const last = turns[i - 1]?.text ?? "", asked = turns.slice(0, Math.max(0, i - 1)).some((t) => t.by === "agent" && askedMore(t.text));
+    if (asked || saidBye(last) || Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000) return "";
+    return askedMore(spoken) ? "wait" : "NOT HUNG UP. Don't leave yet. Tell them you're gonna let them go now and ask if there's anything else you need to know, in their language, one short sentence. Then stop and wait for the answer.";
   };
   const say = (t: string, interruptible = true) => { out({ type: "text", token: t, last: true, interruptible: interruptible && !echo }); lastSaid = t; played(t); turns.push({ by: "agent", text: t }); };
   /** Twilio never reports silence, so it is timed here. */
@@ -50,6 +65,8 @@ export function startLine(o: {
     timer = setTimeout(() => {
       if (screened && !person) return hangUp("silent");
       if (++quiet >= 3) { say("I can't hear you, so I'll let you go. Bye."); return hangUp(notes.length ? "partly" : person ? "hung_up" : "silent"); }
+      // He was already wrapping up and they have nothing to add.
+      if (heldBack && askedMore(lastSaid)) { say(bye()); return hangUp(notes.length ? "partly" : "settled"); }
       say(quiet === 1 ? "Hey, you still there?" : "Hello? Can you hear me?"); listen();
     }, Math.max(0, speakingUntil - Date.now()) + (screened && !person ? SCREEN_WAIT * Math.min(1, silence / SILENCE) : silence));
   };
@@ -134,7 +151,18 @@ export function startLine(o: {
       if (closed) return;
       // He may have said it was done. Tell them it wasn't before anything else.
       if (notDone && trouble.push("order refused") <= 6) continue;
-      if (end) return hangUp(end);
+      if (end) {
+        const why = notYet(end, spoken);
+        if (why) {
+          heldBack++;
+          const mine = results[results.length - 1 - [...blocks].reverse().filter((b) => b.type === "tool_use").findIndex((b) => b.name === "end_call")];
+          mine.content = why === "wait" ? "NOT HUNG UP YET. You asked if there's anything else, so hear the answer first." : why;
+          if (why === "wait" && !pending.length) return listen();
+          continue;
+        }
+        if (end !== "voicemail" && end !== "emergency" && !saidBye(spoken)) say(bye());
+        return hangUp(end, end !== "voicemail" && end !== "emergency");
+      }
       if (pending.length) continue;
       // It only wrote something down: go round again so it speaks.
       if (!spoken && results.length) { if (refused && trouble.push("note refused") > 6) return hangUp("failed"); continue; }
@@ -142,7 +170,7 @@ export function startLine(o: {
     }
   }
 
-  const cap = setTimeout(() => { if (!ending) { say("I've got to run. I'll go with what we have. Thanks, bye."); hangUp(notes.length ? "partly" : "failed"); } }, o.maxMs ?? 280_000);
+  const cap = setTimeout(() => { timeUp = true; if (!ending) { say("I've got to run. I'll go with what we have. Thanks, bye."); hangUp(notes.length ? "partly" : "failed"); } }, o.maxMs ?? 280_000);
   say(o.hello, false);
   messages.push({ role: "assistant", content: o.hello });
   listen();
@@ -155,7 +183,13 @@ export function startLine(o: {
     interrupted(heardUntil: string) { speakingUntil = Date.now(); cutOff = heardUntil.slice(-200); running?.abort(); },
     heard(said: string) {
       const t = said.trim().slice(0, 1500);
-      if (!t || ending || closed) return;
+      if (!t || closed) return;
+      if (ending) {
+        if (!hanging || timeUp || isEcho(t, lastSaid, !!cutOff)) return;
+        if (onlyBye(t)) { turns.push({ by: "person", text: t }); return; }
+        // "Oh wait, one more thing." Stay on.
+        clearTimeout(hanging); hanging = undefined; ending = false; outcome = null;
+      }
       quiet = 0; clearTimeout(timer);
       if (person && isEcho(t, lastSaid, !!cutOff)) {
         echo = true;
@@ -179,6 +213,8 @@ export function startLine(o: {
       pending.push(t); running?.abort(); void go();
     },
     /** They are talking right now. */
-    talking(soFar = "") { if (ending || busy) return; listen(); if (soFar.trim()) guess(soFar.trim().slice(0, 1500)); },
+    talking(soFar = "") {
+      if (hanging && !timeUp && soFar.trim() && !onlyBye(soFar) && !isEcho(soFar, lastSaid, !!cutOff)) { clearTimeout(hanging); hanging = setTimeout(drop, LAST_WORD * Math.min(1, perChar)); }
+      if (ending || busy) return; listen(); if (soFar.trim()) guess(soFar.trim().slice(0, 1500)); },
   };
 }

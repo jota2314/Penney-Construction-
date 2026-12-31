@@ -25,13 +25,13 @@ function call(script, o = {}) {
 test("a yes is written down, said back and the call ends", async () => {
   const c = call([[text("Great, seven it is."), note()], [text("Thanks, bye."), end()]]);
   c.line.heard("Yeah we'll be there at seven, two of us"); await wait(5);
-  c.line.heard("Yep");
+  c.line.heard("Yep, bye");
   const r = await c.line.finished;
   assert.equal(r.outcome, "settled"); assert.equal(r.notes.length, 1); assert.equal(r.notes[0].coming, "yes"); assert.equal(r.notes[0].words, "we'll be there at seven");
   assert.ok(c.sent.some((m) => m.type === "end"));
   // The tool result rides along with the next thing said, and turns take turns.
   const last = c.asked[1]; assert.deepEqual(last.map((m) => m.role), ["user", "assistant", "user", "assistant", "user"]);
-  assert.equal(last[4].content[0].type, "tool_result"); assert.equal(last[4].content[1].text, "Yep");
+  assert.equal(last[4].content[0].type, "tool_result"); assert.equal(last[4].content[1].text, "Yep, bye");
 });
 test("a yes nobody said is only a maybe", () => {
   const r = checkNote(note().input, ITEMS, [{ by: "person", text: "I don't know yet" }]);
@@ -42,20 +42,20 @@ test("an unknown job or day is refused", () => {
 });
 test("writing without speaking goes round again so it never sits silent", async () => {
   const c = call([[note()], [text("Got it. Bye."), end()]]);
-  c.line.heard("we'll be there at seven");
+  c.line.heard("we'll be there at seven, bye");
   assert.equal((await c.line.finished).outcome, "settled"); assert.match(c.said(), /Got it/);
 });
 test("cutting in stops the old reply and nothing said is lost", async () => {
   const c = call([(onText, signal) => new Promise((_, no) => { onText("So on Monday "); signal.addEventListener("abort", () => no(new Error("aborted"))); }), [text("Tuesday works. Bye."), end()]]);
   c.line.heard("Hi"); await wait(5);
-  c.line.interrupted("So on"); c.line.heard("Tuesday is better");
+  c.line.interrupted("So on"); c.line.heard("Tuesday is better, bye");
   const r = await c.line.finished;
   assert.equal(r.trouble.length, 0);
   const last = c.asked[1].at(-1).content[0].text; assert.match(last, /cut in.*So on/); assert.match(last, /Tuesday is better/);
 });
 test("one Claude failure is retried, two end the call honestly", async () => {
   const bad = async () => { throw new Error("401"); };
-  const a = call([bad, [text("Hi there. Bye."), end()]]); a.line.heard("Hi"); assert.equal((await a.line.finished).outcome, "settled");
+  const a = call([bad, [text("Hi there. Bye."), end()]]); a.line.heard("Hi, bye"); assert.equal((await a.line.finished).outcome, "settled");
   const b = call([bad, bad]); b.line.heard("Hi"); const r = await b.line.finished;
   assert.equal(r.outcome, "failed"); assert.deepEqual(r.trouble, ["401", "401"]); assert.match(b.said(), /trouble on my end/); assert.doesNotMatch(b.said(), /office/i);
 });
@@ -70,6 +70,28 @@ test("silence is checked on, then let go", async () => {
 test("hanging up keeps what was written down", async () => {
   const c = call([[text("Seven, good."), note()]]); c.line.heard("we'll be there at seven"); await wait(5); c.line.close();
   const r = await c.line.finished; assert.equal(r.outcome, "hung_up"); assert.equal(r.notes.length, 1);
+});
+test("he never hangs up on a joke: he asks if there's anything else, waits, then says bye", async () => {
+  const c = call([[text("I'm messing with you."), end()], [text("I'm gonna let you go now. Anything else I need to know?")], [text("You're the best."), end()]], { name: "Chuck" });
+  c.line.heard("I'm bringing regular"); await wait(10);
+  assert.ok(!c.sent.some((m) => m.type === "end")); assert.match(c.asked[1].at(-1).content[0].content, /NOT HUNG UP/);
+  c.line.heard("Nope, that's it"); const r = await c.line.finished;
+  assert.equal(r.outcome, "settled"); assert.equal(r.turns.at(-1).text, "Thanks Chuck, take care. Bye.");
+});
+test("asking and hanging up in one breath still waits for the answer", async () => {
+  const c = call([[text("Anything else I need to know? Bye."), end()], [text("Thanks, take care. Bye."), end()]]);
+  c.line.heard("Monday works"); await wait(10); assert.ok(!c.sent.some((m) => m.type === "end")); assert.equal(c.asked.length, 1);
+  c.line.heard("No"); assert.equal((await c.line.finished).outcome, "settled"); assert.equal(c.asked.length, 2);
+});
+test("somebody busy is let go right away, with a goodbye", async () => {
+  const c = call([[text("No problem, I'll let you drive."), end("busy")]]); c.line.heard("I'm driving"); const r = await c.line.finished;
+  assert.equal(r.outcome, "busy"); assert.equal(c.asked.length, 1); assert.match(r.turns.at(-1).text, /Bye\.$/);
+});
+test("one more thing after the goodbye keeps the call going, a plain bye does not", async () => {
+  const c = call([[text("Thanks, bye."), end()], [text("Wednesday, sure. Bye."), end()]], { perChar: 0.05 });
+  c.line.heard("That's all, bye"); await wait(20); c.line.heard("Oh wait, move Birch to Wednesday too, bye"); await wait(20);
+  assert.equal(c.asked.length, 2); c.line.heard("Okay thanks, bye"); const r = await c.line.finished;
+  assert.equal(c.asked.length, 2); assert.equal(r.turns.at(-1).text, "Okay thanks, bye"); assert.equal(c.sent.filter((m) => m.type === "end").length, 1);
 });
 test("the time cap says goodbye", async () => {
   const c = call([], { maxMs: 20 }); await c.line.finished; assert.match(c.said(), /got to run/);
@@ -87,7 +109,7 @@ test("a call screener gets a name and a reason, and the person hears the opening
   c.line.heard("Hi. If you record"); assert.match(c.said(), /calling Vic about/);
   c.line.heard("Thanks."); c.line.heard("Please stay on the line."); assert.equal(c.asked.length, 0);
   c.line.heard("Hello?"); assert.equal(c.said().split("Hey Vic.").length, 3); assert.equal(c.asked.length, 0);
-  c.line.heard("Tuesday works"); assert.equal((await c.line.finished).outcome, "settled"); assert.equal(c.asked.length, 1);
+  c.line.heard("Tuesday works, bye"); assert.equal((await c.line.finished).outcome, "settled"); assert.equal(c.asked.length, 1);
 });
 test("voicemail is let go without a word to Claude", async () => {
   for (const s of ["I'm sorry. This person is not available. If you would like to leave an additional message, please reply after the tone.", "0 0 4 9. Thank you.", "You've reached Ned, leave a message"]) {
@@ -109,8 +131,8 @@ test("its own voice off a speaker is not an answer", async () => {
 test("it starts answering before the line is sure they finished, once", async () => {
   const c = call([[text("Tuesday, perfect.")], [text("Bye."), end()]]);
   c.line.heard("Hello?"); await wait(5);
-  c.line.talking("Tuesday at eight"); await wait(140); assert.equal(c.asked.length, 2); const before = c.sent.length;
-  c.line.heard("Tuesday at eight."); const r = await c.line.finished;
+  c.line.talking("Tuesday at eight, bye"); await wait(140); assert.equal(c.asked.length, 2); const before = c.sent.length;
+  c.line.heard("Tuesday at eight, bye."); const r = await c.line.finished;
   assert.equal(c.asked.length, 2); assert.ok(c.sent.length > before); assert.equal(r.outcome, "settled");
 });
 test("a wrong guess is thrown away and never heard", async () => {
