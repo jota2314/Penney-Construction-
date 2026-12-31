@@ -185,7 +185,7 @@ export function ProjectManagerPicker({ projectId, assignedPm, members, canEdit }
       {picked && (
         <p className="flex items-start gap-2 text-xs text-muted-foreground">
           <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 break-words">Sends the job info and latest drawings to {picked.email}</span>
+          <span className="min-w-0 break-words">Sends the job info and latest drawings to {picked.email}{picked.email.toLowerCase() !== "rpenney@penneyconstructioninc.com" && ", with a copy to Ryan"}</span>
         </p>
       )}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
