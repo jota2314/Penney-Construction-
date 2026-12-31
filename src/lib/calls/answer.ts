@@ -6,7 +6,7 @@ import { pokeBoard } from "./board";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
 import { takeOrders } from "./orders";
-import { DO_TOOL, opening, openingAsked, openingBack, openingIn, openingOffer, openingTry, TALKER, TOLD, TOOLS as BASE } from "./talk";
+import { DO_TOOL, opening, openingAsked, openingBack, openingIn, openingOffer, openingTry, phoneRobot, TALKER, TOLD, TOOLS as BASE } from "./talk";
 import { TALK_SECONDS } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -29,7 +29,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   ]);
   const told = !row.person_key.startsWith("unknown:") && (past.data ?? []).some((p) => {
     const t = p.transcript as CallRow["transcript"], at = t.findIndex((x) => x.by === "agent" && TOLD.test(x.text));
-    return at >= 0 && t.slice(at + 1).some((x) => x.by === "person");
+    return at >= 0 && t.slice(at + 1).some((x) => x.by === "person" && !phoneRobot(x.text, true));
   });
   const used = { input: 0, output: 0, write: 0, read: 0 };
   let failedOnce = false;
