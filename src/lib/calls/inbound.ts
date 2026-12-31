@@ -8,7 +8,7 @@ import { workDateAfter } from "@/lib/tomorrow/run";
 import { recentCalls } from "./log";
 import { callMode, callVoice, reachable, type Reach } from "./look";
 import { canText } from "./texts";
-import { cameOf, canDo, isBoss } from "./can";
+import { cameOf, canDo, isBoss, isOffice, OFFICE_EMAILS } from "./can";
 import { briefBoss, briefIn, type CallItem } from "./talk";
 import { callXml, sayXml, usPhone } from "./twilio";
 
@@ -36,6 +36,16 @@ export function mayHear(ctx: Awaited<ReturnType<typeof planContext>>, who: Reach
   }).sort((a, b) => Number(b.soon) - Number(a.soon)).slice(0, JOBS).map((x) => x.item);
 }
 
+/** Admin people are not on the list of who he calls, so when one of them calls in they are looked up here. */
+async function officeCaller(admin: Admin, phone: string): Promise<Reach | null> {
+  const [profiles, employees] = await Promise.all([
+    admin.from("profiles").select("id,email,full_name,phone").in("email", OFFICE_EMAILS), admin.from("employees").select("email,phone").eq("status", "active").in("email", OFFICE_EMAILS),
+  ]);
+  if (profiles.error ?? employees.error) throw new Error((profiles.error ?? employees.error)!.message);
+  const p = (profiles.data ?? []).find((x) => usPhone(x.phone) === phone || (employees.data ?? []).some((e) => e.email === x.email && usPhone(e.phone) === phone));
+  return p ? { key: `profile:${p.id}`, code: "", name: (p.full_name ?? "there") as string, role: "office", phone, email: p.email as string, profileId: p.id as string, label: `${p.full_name}, office` } : null;
+}
+
 /** Somebody dialed the company number. Work out who it is, what they may hear, and put the agent on. */
 export async function takeInbound(admin: Admin, from: string, sid: string, vouched = false): Promise<string> {
   const mode = await callMode(admin);
@@ -43,7 +53,7 @@ export async function takeInbound(admin: Admin, from: string, sid: string, vouch
   const at = new Date(), today = todayET(at), workDate = workDateAfter(today), phone = usPhone(from);
   const [ctx, rows] = await Promise.all([planContext(admin, { today, workDate }), recentCalls(admin, today, 0)]);
   const people = await reachable(admin, ctx);
-  const who = phone ? people.find((p) => p.phone === phone) ?? null : null;
+  const who = phone ? people.find((p) => p.phone === phone) ?? (await officeCaller(admin, phone)) : null;
   const key = who?.key ?? `unknown:${phone ?? "hidden"}`;
   const calledIn = rows.filter((r) => r.slot.startsWith("in-"));
   if (calledIn.filter((r) => r.person_key === key).length >= (who ? KNOWN_A_DAY : UNKNOWN_A_DAY)
@@ -62,12 +72,14 @@ export async function takeInbound(admin: Admin, from: string, sid: string, vouch
   const days: string[] = [];
   for (let d = workDate; days.length < 6; d = workDateAfter(d)) days.push(d);
   const boss = who && isBoss(who) ? canDo(ctx, people, who, vouched, await canText(admin, people)) : null;
+  // Only on a number the phone company vouches for. Otherwise they are a caller like any other.
+  const office = who && !boss && vouched && isOffice(who) ? { ...canDo(ctx, [], who, true), rows: [], lookOnly: true } : null;
   const role = who?.role ?? "sub", slot = `in-${sid}`;
   const { data, error } = await admin.from("schedule_calls").insert({
     slot, person_key: key, person_name: who?.name ?? "Somebody new", role, work_date: workDate, call_sid: sid, status: "calling",
     why: who ? "They called him." : `Called from ${phone ?? "a hidden number"}, which is not on file.`, items,
-    can_do: boss,
-    brief: [briefIn({ name: who?.name.split(/\s+/)[0] ?? null, role, today, workDate, now: etTimeLabel(at), items, days, missed, noPhone: people.filter((p) => !p.phone && p.role !== "sub").map((p) => p.name), onlyJorge: mode === "jorge" && !boss, boss: !!boss }), boss && briefBoss(boss, { came: cameOf(rows, key) })].filter(Boolean).join("\n\n"),
+    can_do: boss ?? office,
+    brief: [briefIn({ name: who?.name.split(/\s+/)[0] ?? null, role, today, workDate, now: etTimeLabel(at), items, days, missed, noPhone: people.filter((p) => !p.phone && p.role !== "sub").map((p) => p.name), onlyJorge: mode === "jorge" && !boss, boss: !!(boss ?? office) }), boss && briefBoss(boss, { came: cameOf(rows, key) })].filter(Boolean).join("\n\n"),
   }).select("id").single();
   let callId = data?.id as string | undefined;
   if (error) {

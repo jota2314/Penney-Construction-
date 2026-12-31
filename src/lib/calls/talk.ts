@@ -269,6 +269,8 @@ export interface CanDo {
   people: { code: string; key: string; name: string; what: string; phone: boolean; email: boolean; text?: boolean }[];
   jobs: { code: string; projectId: string; job: string; pm: string }[];
   rows: { code: string; id: string; projectId: string; start: string; end: string; text: string }[];
+  /** The admin people: they ask, see and hand work to the robot. No board changes and no calls or emails through him. */
+  lookOnly?: boolean;
   /** Who he has questions for and may not call until Jorge says so. */
   waiting?: string[];
 }

@@ -22,9 +22,9 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   if (error) throw new Error(error.message);
   if (!data) return null;
   const row = data as unknown as CallRow, calledIn = row.slot.startsWith("in-");
-  const orders = takeOrders(admin, row), desk = takeDesk(admin, row, orders?.news ?? []);
-  const brief = desk ? `${row.brief}\n\n${deskBrief(row.can_do!.name)}` : row.brief;
-  const TOOLS = row.can_do ? [...BASE, doTool(row.can_do), ...(desk ? DESK_TOOLS : [])] : BASE, me = row.person_name.split(/\s+/)[0];
+  const lookOnly = !!row.can_do?.lookOnly, orders = lookOnly ? undefined : takeOrders(admin, row), news = orders?.news ?? [], desk = takeDesk(admin, row, news);
+  const brief = desk ? `${row.brief}\n\n${deskBrief(row.can_do!.name, lookOnly ? row.can_do!.jobs : undefined)}` : row.brief;
+  const TOOLS = row.can_do ? [...BASE, ...(lookOnly ? [] : [doTool(row.can_do)]), ...(desk ? DESK_TOOLS : [])] : BASE, me = row.person_name.split(/\s+/)[0];
   // Told once is told. If it can't be looked up, he says it.
   const keys = [row.person_key, ...(row.can_do?.name === "Jorge" || row.person_key === "voice-test" ? ["jorge", "voice-test"] : [])];
   const [client, past] = await Promise.all([
@@ -69,7 +69,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
     if (e) console.error("[calls] save failed", e.message);
   };
   const line = startLine({
-    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news: orders?.news, desk: desk?.run, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
+    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news, desk: desk?.run, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
     calledIn, hello: row.person_key === "voice-test" ? openingTry(me, told) : calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : me, told) : row.slot.startsWith("ask-") ? openingAsked(me, row.why.split(" ")[0], told) : row.slot.startsWith("back-") ? openingBack(me, told) : !row.items.length ? openingOffer(me, row.can_do?.waiting, told) : opening(me, told),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });

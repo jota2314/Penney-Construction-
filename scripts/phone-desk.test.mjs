@@ -67,6 +67,10 @@ test("money: Jorge sees every job, a PM only his own", async () => {
   assert.match(await world().desk.run("look_up", ask), /Still to come from the client: \$60,000/);
   assert.match(await world({ me: "m", pm: "m" }).desk.run("look_up", ask), /\$60,000/); assert.doesNotMatch(await world({ me: "m" }).desk.run("look_up", ask), /\$/);
 });
+test("admin people get the lookups and the job list, not orders", () => {
+  const t = words.deskBrief("Luis", JOBS); assert.match(t, /J1 Breen Addition/); assert.match(t, /can't change the board, call or email/); assert.doesNotMatch(words.deskBrief("Jorge"), /works in the office/);
+  const answer = readFileSync(new URL("../src/lib/calls/answer.ts", import.meta.url), "utf8"); assert.match(answer, /lookOnly \? \[\] : \[doTool/); assert.match(answer, /lookOnly \? undefined : takeOrders/);
+});
 test("on the call he looks, then speaks again by himself, and can't loop forever", async () => {
   const run = async (script, desk) => {
     const sent = [], asked = [];

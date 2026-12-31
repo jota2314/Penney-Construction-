@@ -9,6 +9,9 @@ import { noteLine, type CanDo } from "./talk";
 /** Jorge, Ryan, Milton and Howie. They can tell him what to do (Jorge, 12/31). */
 const BOSS_EMAILS = [...JORGE_EMAILS, "rpenney@penneyconstructioninc.com", "manderson@penneyconstructioninc.com", "hclick@penneyconstructioninc.com"];
 export const isBoss = (p: Pick<Reach, "email">) => !!p.email && BOSS_EMAILS.includes(p.email.trim().toLowerCase());
+/** The admin people who may ask him anything about a job (Jorge, 12/31: "even Luis"). */
+export const OFFICE_EMAILS = ["lrueda@penneyconstructioninc.com", "nsmith@penneyconstructioninc.com", "spenney@penneyconstructioninc.com"];
+export const isOffice = (p: Pick<Reach, "email">) => !!p.email && OFFICE_EMAILS.includes(p.email.trim().toLowerCase());
 export const isHim = (p: Pick<Reach, "email">) => !!p.email && JORGE_EMAILS.includes(p.email.trim().toLowerCase());
 
 export function canDo(ctx: Awaited<ReturnType<typeof planContext>>, people: Reach[], who: Reach, sure: boolean, mayText?: Set<string>): CanDo {
