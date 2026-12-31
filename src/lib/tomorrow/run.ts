@@ -1,18 +1,17 @@
 import "server-only";
 import { holidaysBetween } from "@/lib/board/holidays";
 import { sendEmailWithAccessToken } from "@/lib/google/gmail";
-import { keyUuid } from "@/lib/ids/key-uuid";
 import { getServerGmailAccessToken } from "@/lib/notifications/tagged-mentions";
 import { isNotificationTestMode, testModeSubject } from "@/lib/notifications/test-mode";
-import { sendPushToUser } from "@/lib/push/send";
 import { addDays, etParts, todayET, weekdayOf } from "@/lib/sub-portal/et-day";
 import { shortJobName } from "@/lib/subs/sub-digest";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { writeBoard } from "./board";
 import {
-  askEmail, askNotice, escapeHtml, needsAnswer, nextWorkday, officeEmail, stepDue,
+  escapeHtml, LAST_TRY, nextWorkday, officeEmail, stepDue,
   type CheckinStatus, type FinalPlan, type JobLine, type PlanPerson, type Proposal, type Step,
 } from "./plan";
-import { buildProposals, type JobProposal } from "./propose";
+import { buildProposals } from "./propose";
 
 type Admin = ReturnType<typeof createAdminClient>;
 export type TomorrowMode = "off" | "jorge" | "team";
@@ -49,11 +48,14 @@ export interface CheckinRow {
   status: CheckinStatus;
   final_plan: FinalPlan | null;
   answered_at: string | null;
+  /** Set when a person changed the plan. Null means it is the agent's. */
+  answered_by: string | null;
   board_phase_id: string | null;
+  board_phase_ids: string[];
   projects: { name: string; assigned_pm: string | null } | null;
 }
 export const CHECKIN_COLUMNS =
-  "id, project_id, work_date, pm_profile_id, proposal, before_people, status, final_plan, answered_at, board_phase_id, projects(name, assigned_pm)";
+  "id, project_id, work_date, pm_profile_id, proposal, before_people, status, final_plan, answered_at, answered_by, board_phase_id, board_phase_ids, projects(name, assigned_pm)";
 
 export async function loadCheckins(admin: Admin, workDate: string): Promise<CheckinRow[]> {
   const { data, error } = await admin.from("schedule_checkins").select(CHECKIN_COLUMNS).eq("work_date", workDate);
@@ -63,7 +65,6 @@ export async function loadCheckins(admin: Admin, workDate: string): Promise<Chec
 }
 
 interface Person { id: string; email: string | null; full_name: string | null }
-const firstName = (p: Person | undefined) => p?.full_name?.trim().split(/\s+/)[0] ?? "there";
 
 async function people(admin: Admin): Promise<{ byId: Map<string, Person>; jorge: Person }> {
   const { data, error } = await admin.from("profiles").select("id, email, full_name");
@@ -87,109 +88,37 @@ async function sendEmail(admin: Admin, senderId: string, to: string[], mail: { s
   return true;
 }
 
-export interface Ask { to: Person; jobs: { job: string; proposal: Proposal }[] }
-
-/** Who gets asked about what. A job with no PM goes to Jorge; in the trial, everything does. */
-function groupAsks(rows: { job: string; pmId: string | null; proposal: Proposal }[], mode: TomorrowMode, who: Awaited<ReturnType<typeof people>>): Ask[] {
-  const asks = new Map<string, Ask>();
-  for (const r of rows) {
-    if (!needsAnswer(r.proposal)) continue;
-    const to = (mode === "team" && r.pmId && who.byId.get(r.pmId)) || who.jorge;
-    if (!asks.has(to.id)) asks.set(to.id, { to, jobs: [] });
-    asks.get(to.id)!.jobs.push({ job: r.job, proposal: r.proposal });
-  }
-  return [...asks.values()];
-}
-
-/** One alert per PM covering all their jobs. A PM with no phone alerts on gets an email instead. */
-async function deliverAsks(admin: Admin, asks: Ask[], workDate: string, senderId: string) {
-  if (!canSend()) return { alerted: 0, emailed: 0 };
-  const label = dayLabel(workDate);
-  let alerted = 0;
-  let emailed = 0;
-  let failed = 0;
-  for (const ask of asks) {
-    const notice = askNotice(label, ask.jobs);
-    const { data: added, error } = await admin.from("app_notifications").upsert(
-      {
-        recipient_profile_id: ask.to.id, kind: "post", title: notice.title.slice(0, 200), body: notice.body.slice(0, 500),
-        url: TOMORROW_PATH, source_type: "schedule_checkin",
-        source_id: keyUuid(`schedule_checkin:${workDate}:ask`),
-      },
-      { onConflict: "recipient_profile_id,source_type,source_id", ignoreDuplicates: true },
-    ).select("id");
-    if (error) throw new Error(error.message);
-    if (!added?.length) continue; // a retry: this person already has it
-    // One person's dead phone or bounced email must not cost the next PM theirs.
-    try {
-      const pushed = await sendPushToUser(admin, ask.to.id, {
-        title: notice.title, body: notice.body.slice(0, 180), url: TOMORROW_PATH, tag: `tomorrow-${workDate}`,
-      });
-      if (pushed > 0) alerted++;
-      else if (ask.to.email) {
-        await sendEmail(admin, senderId, [ask.to.email], askEmail(firstName(ask.to), label, ask.jobs, APP_URL + TOMORROW_PATH));
-        emailed++;
-      }
-    } catch (e) {
-      failed++;
-      console.error("[tomorrow] could not reach a PM", { profile: ask.to.id, error: e instanceof Error ? e.message.slice(0, 300) : "unknown" });
-      await admin.from("app_notifications").delete().eq("id", added[0].id);
-    }
-  }
-  if (failed) throw new Error(`${failed} of ${asks.length} PMs not reached`);
-  return { alerted, emailed };
-}
-
-const seed = (j: JobProposal, workDate: string) => ({
-  project_id: j.projectId, work_date: workDate, pm_profile_id: j.pmId, proposal: j.proposal, before_people: j.before,
-});
-const toLine = (r: CheckinRow, who: Map<string, Person>): JobLine => ({
-  job: shortJobName(r.projects?.name ?? "Job"),
-  pm: r.pm_profile_id ? firstName(who.get(r.pm_profile_id)) : "no PM",
-  status: r.status, proposal: r.proposal, before: r.before_people, final: r.final_plan,
+const toLine = (r: CheckinRow): JobLine => ({
+  job: shortJobName(r.projects?.name ?? "Job"), status: r.status, proposal: r.proposal, final: r.final_plan,
 });
 
-async function ask(admin: Admin, today: string, workDate: string, mode: TomorrowMode) {
-  let rows = await loadCheckins(admin, workDate);
-  if (!rows.length) {
-    const { jobs } = await buildProposals(admin, { today, workDate, log: true });
-    if (!jobs.length) return { jobs: 0 };
-    const { error } = await admin.from("schedule_checkins")
-      .upsert(jobs.map((j) => seed(j, workDate)), { onConflict: "project_id,work_date", ignoreDuplicates: true });
-    if (error) throw new Error(error.message);
-    rows = await loadCheckins(admin, workDate);
-  }
-  const who = await people(admin);
-  const open = rows.filter((r) => r.status === "pending");
-  const sent = await deliverAsks(admin, groupAsks(open.map((r) => ({
-    job: shortJobName(r.projects?.name ?? "Job"), pmId: r.pm_profile_id, proposal: r.proposal,
-  })), mode, who), workDate, who.jorge.id);
-  return { jobs: rows.length, ...sent };
-}
-
-/** 7:30: take in EODs that landed since the ask. A late EOD can answer the question; nobody is asked twice. */
-async function takeLateReports(admin: Admin, today: string, workDate: string, askedAt: string) {
-  const pending = (await loadCheckins(admin, workDate)).filter((r) => r.status === "pending");
-  if (!pending.length) return { pending: 0 };
-  const { count, error } = await admin.from("daily_logs").select("id", { count: "exact", head: true })
-    .in("project_id", pending.map((r) => r.project_id))
-    .or(`report_submitted_at.gt."${askedAt}",ended_at.gt."${askedAt}"`);
+/**
+ * Make the plan and put it on the board. The 7:30 pass is the same thing over
+ * again with the reports and emails that came in since. A job somebody
+ * answered by hand is theirs and stays as they left it.
+ */
+async function plan(admin: Admin, today: string, workDate: string, mode: TomorrowMode) {
+  const { jobs, usedAi, nameOf } = await buildProposals(admin, { today, workDate, log: true });
+  // The board alone is not a plan worth showing a client. The next tick tries again.
+  if (!usedAi) throw new Error("The AI plan did not come back");
+  if (!jobs.length) return { jobs: 0 };
+  const { error } = await admin.from("schedule_checkins").upsert(jobs.map((j) => ({
+    project_id: j.projectId, work_date: workDate, pm_profile_id: j.pmId, proposal: j.proposal, before_people: j.before,
+  })), { onConflict: "project_id,work_date", ignoreDuplicates: true });
   if (error) throw new Error(error.message);
-  if (count) {
-    const fresh = await buildProposals(admin, { today, workDate, log: true });
-    // Without the AI the board alone is a step back from the first proposal.
-    if (fresh.usedAi) {
-      const open = new Set(pending.map((r) => r.project_id));
-      const late = fresh.jobs.filter((j) => open.has(j.projectId) && j.lastLogAt && Date.parse(j.lastLogAt) > Date.parse(askedAt));
-      for (const j of late) {
-        const { error: saveError } = await admin.from("schedule_checkins")
-          .update({ proposal: j.proposal, updated_at: new Date().toISOString() })
-          .eq("project_id", j.projectId).eq("work_date", workDate).eq("status", "pending");
-        if (saveError) throw new Error(saveError.message);
-      }
-    }
+  const next = new Map(jobs.map((j) => [j.projectId, j.proposal]));
+  const items = (await loadCheckins(admin, workDate)).filter((r) => !r.answered_by)
+    .flatMap((row) => { const p = next.get(row.project_id); return p ? [{ row, next: p }] : []; });
+  if (mode === "team") {
+    const who = await people(admin);
+    return { jobs: jobs.length, ...await writeBoard(admin, workDate, items, who.jorge.id, nameOf) };
   }
-  return { pending: pending.length, late: count ?? 0 };
+  for (const { row, next: proposal } of items) {
+    const { error: saveError } = await admin.from("schedule_checkins")
+      .update({ proposal, updated_at: new Date().toISOString() }).eq("id", row.id).is("answered_by", null);
+    if (saveError) throw new Error(saveError.message);
+  }
+  return { jobs: jobs.length };
 }
 
 const officeList = (mode: TomorrowMode) => (mode === "team" ? OFFICE_EMAILS : [JORGE_EMAIL]);
@@ -198,11 +127,11 @@ async function office(admin: Admin, workDate: string, mode: TomorrowMode) {
   const rows = await loadCheckins(admin, workDate);
   if (!rows.length) return { jobs: 0, sent: false };
   const who = await people(admin);
-  const mail = officeEmail(dayLabel(workDate), rows.map((r) => toLine(r, who.byId)), APP_URL + TOMORROW_PATH);
+  const mail = officeEmail(dayLabel(workDate), rows.map(toLine), APP_URL + TOMORROW_PATH);
   return { jobs: rows.length, sent: await sendEmail(admin, who.jorge.id, officeList(mode), mail) };
 }
 
-/** A PM answered or changed something after the 8 PM email: one short line to the same people. */
+/** Somebody changed the plan by hand after the 8 PM email: one short line to the same people. */
 export async function sendLateChange(admin: Admin, row: CheckinRow, text: string) {
   const { data } = await admin.from("schedule_checkin_runs").select("step").eq("work_date", row.work_date).eq("step", "office").maybeSingle();
   if (!data) return;
@@ -224,7 +153,7 @@ export async function runTomorrowSchedule(admin: Admin, now: Date) {
   const minute = p.hour * 60 + p.minute;
   const today = todayET(now);
   const workDate = workDateAfter(today);
-  const { data: runs, error } = await admin.from("schedule_checkin_runs").select("step, created_at").eq("work_date", workDate);
+  const { data: runs, error } = await admin.from("schedule_checkin_runs").select("step").eq("work_date", workDate);
   if (error) throw new Error(error.message);
   const step = stepDue(minute, new Set((runs ?? []).map((r) => r.step as Step)));
   if (!step) return { skipped: "nothing due", workDate };
@@ -236,29 +165,32 @@ export async function runTomorrowSchedule(admin: Admin, now: Date) {
     throw new Error(claimError.message);
   }
   try {
-    const askedAt = runs?.find((r) => r.step === "ask")?.created_at as string | undefined;
-    const result = step === "ask" ? await ask(admin, today, workDate, mode)
-      : step === "remind" ? await takeLateReports(admin, today, workDate, askedAt ?? now.toISOString())
-      : await office(admin, workDate, mode);
+    const result = step === "office" ? await office(admin, workDate, mode) : await plan(admin, today, workDate, mode);
     return { workDate, step, mode, ...result };
   } catch (e) {
     // Let the next tick try again.
     await admin.from("schedule_checkin_runs").delete().eq("work_date", workDate).eq("step", step);
+    if (step === "ask" && minute >= LAST_TRY) await sayItFailed(admin, workDate);
     throw e;
   }
 }
 
-/** The whole evening on paper: who would be asked what, and the 8 PM email if nobody answered. Writes nothing. */
+/** A quiet miss would leave the crew and the clients with an empty day and nobody knowing. */
+async function sayItFailed(admin: Admin, workDate: string) {
+  try {
+    const { jorge } = await people(admin);
+    await sendEmail(admin, jorge.id, [JORGE_EMAIL], {
+      subject: `The schedule for ${dayLabel(workDate)} didn't get made`,
+      body: `The evening schedule failed tonight, so the Job Board has nothing new for ${escapeHtml(dayLabel(workDate))}.\n\n<a href="${APP_URL}/board">Open the Job Board</a>`,
+    });
+  } catch (e) {
+    console.error("[tomorrow] could not report the failure", e instanceof Error ? e.message.slice(0, 300) : "unknown");
+  }
+}
+
+/** The whole evening on paper: every job's plan. Writes nothing, sends nothing. */
 export async function previewTomorrow(admin: Admin, today: string) {
   const workDate = workDateAfter(today);
-  const [{ jobs, usedAi }, who] = await Promise.all([buildProposals(admin, { today, workDate, log: false }), people(admin)]);
-  const label = dayLabel(workDate);
-  return {
-    today, workDate, usedAi, jobs,
-    asks: groupAsks(jobs, "team", who).map((a) => ({ to: a.to.full_name, notice: askNotice(label, a.jobs) })),
-    officeEmail: officeEmail(label, jobs.map((j) => ({
-      job: j.job, pm: j.pmId ? firstName(who.byId.get(j.pmId)) : "no PM", status: "pending" as const,
-      proposal: j.proposal, before: j.before, final: null,
-    })), APP_URL + TOMORROW_PATH),
-  };
+  const { jobs, usedAi } = await buildProposals(admin, { today, workDate, log: false });
+  return { today, workDate, usedAi, jobs };
 }

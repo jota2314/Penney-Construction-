@@ -14,14 +14,11 @@ export interface Proposal {
   status: "work" | "none" | "unknown";
   work: string;
   people: PlanPerson[];
-  /** The EODs or the week plan already answer it, so nobody is asked again (Jorge 12/28: no double work). */
+  /** Sure enough to approve: the crew and the client see it. False goes on the board for the office only. */
   settled?: boolean;
   /** One line on where it came from: "Dylan's EOD: north wall half framed". */
   why: string;
 }
-/** Ask only about a gap: not what the field already wrote down, and not a job with nothing planned. */
-export const needsAnswer = (p: Proposal) => p.status !== "none" && !(p.status === "work" && p.settled);
-
 export interface FinalPlan {
   work: string;
   people: PlanPerson[];
@@ -32,10 +29,8 @@ export type Step = "ask" | "remind" | "office";
 /** What a job looks like in the evening email. */
 export interface JobLine {
   job: string;
-  pm: string;
   status: CheckinStatus;
   proposal: Proposal;
-  before: PlanPerson[];
   final: FinalPlan | null;
 }
 
@@ -66,17 +61,20 @@ const ASK = 18 * 60 + 15;
 const REMIND = 19 * 60 + 30;
 const OFFICE = 20 * 60;
 const LAST = 22 * 60;
+/** From here a failed plan has no retries left worth waiting for: somebody has to be told. */
+export const LAST_TRY = 21 * 60 + 45;
 
 /**
- * The one step to run now, or null. EODs land by about 6 PM, so: ask from 6:15,
- * take in late EODs from 7:30 without asking again, the office email from 8:00. A missed or failed run is
- * picked up by the next tick; nothing starts after 10 PM.
+ * The one step to run now, or null. EODs land by about 6 PM, so: "ask" makes
+ * the plan and writes the board from 6:15, "remind" goes over it again from
+ * 7:30 with what came in since, and the office email goes from 8:00. A missed
+ * or failed run is picked up by the next tick; nothing starts after 10 PM.
  */
 export function stepDue(minute: number, done: ReadonlySet<Step>): Step | null {
-  if (minute >= OFFICE && minute < LAST) return done.has("ask") && !done.has("office") ? "office" : null;
-  if (minute >= ASK && minute < OFFICE && !done.has("ask")) return "ask";
-  if (minute >= REMIND && minute < OFFICE && !done.has("remind")) return "remind";
-  return null;
+  if (minute < ASK || minute >= LAST) return null;
+  if (!done.has("ask")) return "ask";
+  if (minute >= OFFICE) return done.has("office") ? null : "office";
+  return minute >= REMIND && !done.has("remind") ? "remind" : null;
 }
 
 export const personKey = (p: { kind: PersonKind; id: string }) => `${p.kind}:${p.id}`;
@@ -87,40 +85,50 @@ export function without(a: PlanPerson[], b: PlanPerson[]): PlanPerson[] {
   return a.filter((p) => !have.has(personKey(p)));
 }
 
-const isSettled = (l: JobLine) => l.status === "pending" && l.proposal.status === "work" && !!l.proposal.settled;
-const isOpen = (l: JobLine) => l.status === "pending" && !isSettled(l);
-/** The plan in force: the PM's answer, or what the field already wrote. */
-const agreed = (l: JobLine): FinalPlan | null =>
-  l.status === "confirmed" ? l.final : isSettled(l) ? l.proposal : null;
+export interface OfficeRow { projectId: string; name: string; people: PlanPerson[] }
 
 /**
- * What the confirmed plans changed from what the board had. Somebody taken off
- * one job and put on another reads as one move. Pending jobs change nothing.
+ * The agent's plan next to what the office already confirmed for that day.
+ * plan: what the job's day is, office people included. add: what the agent
+ * still has to write, null when the office has it covered.
  */
-export function describeChanges(lines: JobLine[]): string[] {
-  const off = new Map<string, string>();
-  const on: { person: PlanPerson; job: string; hadCrew: boolean }[] = [];
-  const out: string[] = [];
-  for (const l of lines) {
-    if (isOpen(l)) continue;
-    const after = agreed(l)?.people ?? [];
-    for (const p of without(l.before, after)) off.set(personKey(p), l.job);
-    for (const person of without(after, l.before)) on.push({ person, job: l.job, hadCrew: l.before.length > 0 });
+export function mergeWithOffice(projectId: string, next: Proposal, office: OfficeRow[]): {
+  plan: FinalPlan | null; firm: boolean; add: { people: PlanPerson[] } | null;
+} {
+  const here = office.filter((r) => r.projectId === projectId);
+  const herePeople = [...new Map(here.flatMap((r) => r.people).map((p) => [personKey(p), p])).values()];
+  const elsewhere = new Set(office.filter((r) => r.projectId !== projectId)
+    .flatMap((r) => r.people).filter((p) => p.kind === "employee").map(personKey));
+  if (next.status !== "work") {
+    return here.length ? { plan: { work: here[0].name, people: herePeople }, firm: true, add: null } : { plan: null, firm: false, add: null };
   }
-  for (const { person, job, hadCrew } of on) {
-    const from = off.get(personKey(person));
-    off.delete(personKey(person));
-    // The board had nobody there: that is the plan itself, already listed under Set.
-    if (!from && !hadCrew) continue;
-    out.push(from ? `${person.name} moves from ${from} to ${job}.` : `${person.name} added to ${job}.`);
-  }
-  for (const l of lines) {
-    if (isOpen(l)) continue;
-    for (const p of l.before) {
-      if (off.get(personKey(p)) === l.job) out.push(`${p.name} is off ${l.job}.`);
-    }
-  }
-  return out;
+  const free = next.people.filter((p) => !elsewhere.has(personKey(p)));
+  const people = [...herePeople, ...without(free, herePeople)];
+  const lostEveryone = next.people.length > 0 && !people.length;
+  const work = next.work || here[0]?.name || "Work continues";
+  const missing = without(free, herePeople);
+  return {
+    plan: { work, people },
+    firm: !!next.settled && !lostEveryone,
+    add: missing.length || !here.length ? { people: missing } : null,
+  };
+}
+
+interface RowShape { name: string; firm: boolean; people: PlanPerson[] }
+/** The board already says exactly this, so there is nothing to rewrite. */
+export function sameRows(a: RowShape[], b: RowShape[]): boolean {
+  const key = (rows: RowShape[]) => rows.map((r) => `${r.name}|${r.firm}|${r.people.map(personKey).sort().join(",")}`).sort().join("\n");
+  return key(a) === key(b);
+}
+
+/** The homeowner reads this line, so a dollar amount never goes through. */
+export const withoutMoney = (text: string) => text.replace(/\s*\(?\$\s?\d[\d,.]*k?\)?/gi, "").trim();
+
+/** Only what this email adds: the quoted thread below it is already in the list as its own email. */
+export function newWords(text: string): string {
+  const cut = text.search(/^\s*(?:>.*|On .{5,200}\bwrote:|From: .+|_{10,}|-{2,}\s*(?:Original|Forwarded) message.*)$/im);
+  const own = cut > 0 ? text.slice(0, cut) : text;
+  return (own.trim() || text).replace(/<https?:[^>]*>/g, "").replace(/\n{2,}/g, "\n").trim();
 }
 
 export function planText(plan: { work: string; people: PlanPerson[] }): string {
@@ -129,70 +137,24 @@ export function planText(plan: { work: string; people: PlanPerson[] }): string {
   return [work, who].filter(Boolean).join(". ") + (work || who ? "." : "");
 }
 
-function proposalText(p: Proposal): string {
-  if (p.status === "none") return "Nobody scheduled.";
-  return planText(p) || "No plan yet.";
-}
-
 export function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 const jobRow = (job: string, text: string) => `<b>${escapeHtml(job)}:</b> ${escapeHtml(text)}`;
 
-/** The 8 PM office email. Changes first, then every job, then what nobody confirmed. */
+/** The 8 PM office email: what is on the board, then what still hangs on somebody. Nothing to answer. */
 export function officeEmail(dayLabel: string, lines: JobLine[], url: string): { subject: string; body: string } {
-  const changes = describeChanges(lines);
-  const set = lines.filter((l) => agreed(l));
-  const off = lines.filter((l) => l.status === "no_work");
-  const open = lines.filter((l) => l.status === "pending" && needsAnswer(l.proposal));
-  const quiet = lines.filter((l) => l.status === "pending" && l.proposal.status === "none");
+  const set = lines.filter((l) => l.status === "confirmed" && l.final);
+  const maybe = lines.filter((l) => l.status === "pending" && l.proposal.status === "work");
+  const unknown = lines.filter((l) => l.status === "pending" && l.proposal.status === "unknown");
+  const off = lines.filter((l) => l.status === "no_work" || (l.status === "pending" && l.proposal.status === "none"));
   const block = (title: string, rows: string[]) => (rows.length ? `<b>${title}</b>\n${rows.join("\n")}` : "");
   const body = [
-    block("Changes", changes.map(escapeHtml)),
-    block("Set", set.map((l) => jobRow(l.job, planText(agreed(l)!)))),
+    block("On the schedule", set.map((l) => jobRow(l.job, planText(l.final!)))),
+    block("Not confirmed, clients don't see these yet", maybe.map((l) => jobRow(l.job, `${planText(l.proposal)} ${l.proposal.why}`.trim()))),
+    block("No plan found", unknown.map((l) => jobRow(l.job, l.proposal.why))),
     off.length ? `<b>Nobody there:</b> ${escapeHtml(off.map((l) => l.job).join(", "))}` : "",
-    block("Still open", open.map((l) => jobRow(`${l.job} (${l.pm})`, proposalText(l.proposal)))),
-    quiet.length ? `<b>Nothing planned:</b> ${escapeHtml(quiet.map((l) => l.job).join(", "))}` : "",
-    `<a href="${escapeHtml(url)}">Open it in the app</a>`,
+    `<a href="${escapeHtml(url)}">See it in the app</a>`,
   ].filter(Boolean).join("\n\n");
   return { subject: `Schedule for ${dayLabel}`, body };
-}
-
-/** The question to a PM who has no phone alerts on. */
-export function askEmail(
-  firstName: string, dayLabel: string, jobs: { job: string; proposal: Proposal }[], url: string,
-): { subject: string; body: string } {
-  return {
-    subject: `${dayLabel}: what's missing`,
-    body: [
-      `Hi ${escapeHtml(firstName)},`,
-      `The EODs cover the rest. These still need an answer for ${escapeHtml(dayLabel)}:`,
-      jobs.map((j) => jobRow(j.job, j.proposal.why || proposalText(j.proposal))).join("\n"),
-      `<a href="${escapeHtml(url)}">Answer here</a>`,
-    ].join("\n\n"),
-  };
-}
-
-/** The phone alert: "Breen: frame north wall. Wayne, Dylan." one job per line. */
-export function askNotice(dayLabel: string, jobs: { job: string; proposal: Proposal }[]) {
-  const count = `${jobs.length} job${jobs.length === 1 ? "" : "s"}`;
-  return {
-    title: `${dayLabel}: ${count} missing something`,
-    body: tidyLines(jobs.map((j) => `${j.job}: ${j.proposal.why || proposalText(j.proposal)}`), 480),
-  };
-}
-
-function tidyLines(lines: string[], max: number): string {
-  const out: string[] = [];
-  let used = 0;
-  for (const [i, line] of lines.entries()) {
-    const more = lines.length - i;
-    if (used + line.length + 1 > max - 15) {
-      out.push(`and ${more} more`);
-      break;
-    }
-    out.push(line);
-    used += line.length + 1;
-  }
-  return out.join("\n");
 }

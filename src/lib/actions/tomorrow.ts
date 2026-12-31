@@ -55,7 +55,7 @@ export async function getTomorrow(): Promise<TomorrowData | null> {
   if (!me) return null;
   const admin = createAdminClient();
   const today = todayET();
-  // On the day itself the list stays up for late changes only until that evening's ask replaces it.
+  // On the day itself the list stays up for late changes only until that evening's plan replaces it.
   const workDate = workDateAfter(today);
   const mode = await tomorrowMode(admin);
   // During the trial only Jorge sees it; for everyone else it is not on yet.
@@ -98,7 +98,7 @@ const answerSchema = z.object({
   people: z.array(z.object({ kind: z.enum(["employee", "sub"]), id: z.string().uuid() })).max(30),
 });
 
-/** A PM says yes, changes the plan, or says nobody is there. Writes the board, then the answer. */
+/** Somebody changes the agent's plan, or says nobody is there. Writes the board, then the answer. */
 export async function answerTomorrow(input: z.infer<typeof answerSchema>): Promise<{ error: string | null; warning?: string }> {
   const parsed = answerSchema.safeParse(input);
   if (!parsed.success) return { error: "Check the plan and try again." };
@@ -144,7 +144,7 @@ export async function answerTomorrow(input: z.infer<typeof answerSchema>): Promi
   if (saveError) return { error: saveError.message };
 
   const text = parsed.data.working ? planText({ work, people }) : "Nobody there.";
-  const had = row.status === "pending" ? (row.proposal.settled ? planText(row.proposal) : null) : row.status === "no_work" ? "Nobody there." : planText(row.final_plan ?? { work: "", people: [] });
+  const had = row.status === "pending" ? null : row.status === "no_work" ? "Nobody there." : planText(row.final_plan ?? { work: "", people: [] });
   if (text !== had) {
     try {
       await sendLateChange(admin, row, text);
@@ -168,7 +168,8 @@ async function writeBoard(row: CheckinRow, plan: FinalPlan, me: { id: string; na
   const { project_id: projectId, work_date: date } = row;
   const fail = (error: string) => ({ error, phaseId: row.board_phase_id, warning: undefined });
 
-  const had = [...row.before_people, ...without(row.final_plan?.people ?? [], row.before_people)];
+  const was = row.final_plan?.people ?? row.proposal.people;
+  const had = [...row.before_people, ...without(was, row.before_people)];
   const gone = without(had, plan.people);
   for (const p of gone) {
     const res = await clearCrewJobDay({ personKind: p.kind, personId: p.id, date, projectId });
@@ -185,7 +186,9 @@ async function writeBoard(row: CheckinRow, plan: FinalPlan, me: { id: string; na
   let phaseId = row.board_phase_id;
   if (plan.work && !plan.people.length) {
     if (phaseId) {
-      const { error } = await supabase.from("schedule_phases").update({ name: plan.work }).eq("id", phaseId);
+      const { error } = await supabase.from("schedule_phases").update({
+        name: plan.work, is_confirmed: true, confirmed_at: new Date().toISOString(), confirmed_with: me.name,
+      }).eq("id", phaseId);
       if (error) return fail(error.message);
     } else {
       const { data, error } = await supabase.from("schedule_phases").insert({
