@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 export const maxDuration = 300;
 
-/** Runs every hour to keep the phone line and the board right. It only goes over the jobs and calls people on its two rounds. */
+/** Runs every hour to keep the phone line and the board right. Checking the jobs is not calling: most checks call nobody. */
 export async function GET(request: Request) {
   if (!process.env.CRON_SECRET || request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

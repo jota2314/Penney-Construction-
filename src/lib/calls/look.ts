@@ -25,11 +25,17 @@ export const MODE_KEY = "schedule_calls_mode";
 /** Set only while he is really going over the jobs, so the Job Board can show it. */
 export const LOOKING_KEY = "schedule_calls_looking";
 const OPEN_HOUR = 8, CLOSE_HOUR = 18;
-/** Jorge, 12/31: don't call everybody every hour, be strategic. Mid morning for today and tomorrow, early afternoon to lock in the next day. */
-const ROUNDS = [9, 14];
-/** Somebody we reached is left alone until tomorrow. Somebody we missed gets one more try. */
-const CALLS_A_LOOK = 4, TRIES_A_DAY = 2, ITEMS_A_CALL = 2, MISSED_GAP_MS = 110 * 60_000;
-const missed = (r: CallRow) => r.status === "no_answer" || r.status === "failed" || ["voicemail", "silent", "failed", "busy"].includes(r.outcome ?? "");
+/** He checks the jobs every hour in here. Checking is not calling: most checks call nobody. */
+const FIRST_CHECK = 9, LAST_CHECK = 16;
+/** Set to Jorge's wish to be rung: the next check calls him once, then it is gone. */
+const RING_KEY = "schedule_calls_ring_jorge";
+/** Not the rule for who gets called, only a stop in case something goes wrong. */
+const MOST_AT_ONCE = 8, ITEMS_A_CALL = 3;
+const TRIES_A_DAY = 2, MISSED_GAP_MS = 110 * 60_000;
+/** Nobody talked to us: no answer, a machine, a bad time, or a line that dropped before they said anything we could use. */
+const missed = (r: CallRow) => r.status === "no_answer" || r.status === "failed" || ["voicemail", "silent", "failed", "busy"].includes(r.outcome ?? "") || (r.outcome === "hung_up" && !r.notes.length);
+/** The jobs somebody already gave us an answer on, "I don't know" included. */
+const answeredOn = (r: CallRow): string[] => missed(r) ? [] : ["settled", "refused"].includes(r.outcome ?? "") ? [...r.items, ...r.notes].flatMap((x) => x.projectId ?? []) : r.notes.flatMap((n) => n.projectId ?? []);
 const MODEL = "claude-sonnet-5-6";
 
 export async function callMode(admin: Admin): Promise<CallMode> {
@@ -53,22 +59,23 @@ const lookSchema = z.object({
   })),
 });
 
-const LOOKER = `You run the schedule for Penney Construction, a residential builder. Twice a day you go over every active job, make sure the coming work days are good, and phone somebody only when a call is what keeps a day from going wrong. These are busy people on job sites. Every call costs goodwill, so a round with no calls is a good round. Nobody reviews your choice, so decide. A voice agent makes the calls from what you write.
+const LOOKER = `You run the schedule for Penney Construction, a residential builder. Through the day you go over every active job, make sure the coming work days are good, and phone somebody only when you need an answer you don't have and that person is the one who has it. These are busy people on job sites. Every call costs goodwill, so a check with no calls is a good check. Nobody reviews your choice, so decide. A voice agent makes the calls from what you write.
 
 A call has to pass all of these:
 - If nobody asks today, something real goes wrong: a crew or sub shows up for nothing or doesn't show, an inspection is missed, material isn't there, or the next trade is held up.
-- It is about the next work day, or about something later that has to be decided today because of the lead time. Anything else waits for a later round.
+- It is about the next work day, or about something later that has to be decided today because of the lead time. Anything else waits.
 - The answer is not already in what you were given, and is not something you can reasonably work out. A plan somebody confirmed is confirmed. Don't call to double check it, to ask who meets an inspector, or to ask for a start time when the usual 7:30 is fine.
+- Once somebody answered, that is their answer. Leave them alone until you need a different answer from them, about another job or because something really changed. "I don't know" is an answer too: find who does know.
 - One person's answer settles it. If two people could answer, pick one. Never ask two people the same thing.
 Small things like touch ups, loose ends, paperwork and nice to know never get a call. If you are already calling that person for something that passes, still leave them out.
 
 Find what is really open:
 - Phone call lines are what people already told us. Never ask again what a call, email or report already answered.
 - If a call turned up a need or a problem, the next call is to whoever can fix it: the person bringing the material, the trade that has to go first, or the project manager.
-- A job that is quiet for a good reason needs no call. Most rounds need zero to two calls, and four is the most.
+- A job that is quiet for a good reason needs no call.
 
 Pick the calls:
-- One call per person, 2 jobs at most, most urgent first. A person gets one call a day, so make it the question that matters most. Call the person who actually knows: the sub about his own day, the lead about the crew, the project manager when nobody else can say.
+- One call per person, with every question you need from them today in it, so you don't have to call again. Most urgent first, 3 jobs at most. Call the person who actually knows: the sub about his own day, the lead about the crew, the project manager when nobody else can say.
 - Only people in the WHO CAN BE CALLED list, by code. Somebody marked email only gets your questions by email instead, once a day.
 - First choice is the sub or crew member who does the work, about his own day. Otherwise that job's own PM, the one on its PM line. Never ask one manager about another manager's job, and never ask Jorge or Ryan just because they could decide. A job with no PM goes to Jorge.
 - When a phone call line says we told somebody we would call at a time, and that time is now or has passed, that call comes first.
@@ -157,9 +164,9 @@ export async function closeOldCalls(admin: Admin, rows: CallRow[]) {
 /** When it goes over the jobs next, for the page. */
 export function nextRound(at = new Date()): { date: string; hour: number } {
   const today = todayET(at), { hour, minute } = etParts(at);
-  const next = ROUNDS.find((r) => hour < r || (hour === r && minute < 5));
-  if (next && workDateAfter(addDays(today, -1)) === today) return { date: today, hour: next };
-  return { date: workDateAfter(today), hour: ROUNDS[0] };
+  const next = Math.max(FIRST_CHECK, minute < 5 ? hour : hour + 1);
+  if (next <= LAST_CHECK && workDateAfter(addDays(today, -1)) === today) return { date: today, hour: next };
+  return { date: workDateAfter(today), hour: FIRST_CHECK };
 }
 
 export interface LookResult { skipped?: string; called: string[]; emailed: string[]; noPhone: string[]; failed: string[] }
@@ -176,7 +183,13 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
   // Only Jorge's own button, for his own phone, can go past the work day.
   if (!(o.now && mode === "jorge") && (!workday || hour < OPEN_HOUR || hour >= CLOSE_HOUR)) return none("It only calls people on work days, 8 to 6.");
 
-  if (!o.now && !ROUNDS.includes(hour)) return none("Not time for a round.");
+  if (!o.now && (hour < FIRST_CHECK || hour > LAST_CHECK)) return none("Not time for a check.");
+  if (!o.now && mode === "jorge") {
+    // Taken away before it is used, so it can only ever ring him once.
+    const { data, error } = await admin.from("app_settings").delete().eq("key", RING_KEY).select("key");
+    if (error) throw new Error(error.message);
+    if (data?.length) o = { now: true };
+  }
 
   const rows = await recentCalls(admin, today, 4);
   await closeOldCalls(admin, rows);
@@ -190,8 +203,13 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
     const mine = todays.filter((r) => r.person_key === key && !r.slot.startsWith("in-"));
     if (mine.some((r) => r.status === "calling" || r.status === "talking" || r.status === "planned")) return false;
     if (o.now && key === him?.key) return mine.length < 15;
-    return mine.length < TRIES_A_DAY && mine.every((r) => missed(r) && at.getTime() - Date.parse(r.created_at) > MISSED_GAP_MS);
+    if (mine.some((r) => r.outcome === "emailed")) return false;
+    // Somebody who talked to us can be asked something new. Somebody we missed gets one more try, later.
+    const tries = mine.filter(missed);
+    return !tries.length || (tries.length < TRIES_A_DAY && at.getTime() - Date.parse(tries[0].created_at) > MISSED_GAP_MS);
   };
+  // Jorge, 12/31: if John answered, don't call him again until you need another answer for another job.
+  const answered = new Set(todays.flatMap((r) => answeredOn(r).map((id) => `${r.person_key} ${id}`)));
   const everybody = await reachable(admin, ctx), him = everybody.find(isHim), onlyHim = mode === "jorge";
   const people = everybody.filter((p) => p === him || !stopped.has(p.key));
   // On Only me he still works out who should be asked, but nobody else's phone rings unless Jorge says so.
@@ -228,7 +246,7 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
     const pm = j.p.assigned_pm as string | null, id = p.key.split(":")[1];
     const his = !isBoss(p) || (pm ? pm === p.profileId : p === him) || j.rows.some((r) => (r.assigned_employee_ids ?? []).includes(id));
     const right = his ? p : pm ? free.find((q) => q.profileId === pm) : him && free.includes(him) ? him : undefined;
-    if (!right) continue;
+    if (!right || answered.has(`${right.key} ${j.p.id}`)) continue;
     const mine = picks.get(right.code) ?? { person: right.code, why: right === p ? c.why : `${j.p.name.split(/[—-]/)[0].trim()} is ${right.name}'s job.`, jobs: [] };
     if (!mine.jobs.some((y) => y.job === x.job)) mine.jobs.push(right.phone || x.question ? x : { ...x, question: x.ask });
     picks.set(right.code, mine);
@@ -245,9 +263,9 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
     if (o.now && him && !picks.has(him.code)) picks.set(him.code, { person: him.code, why: waiting.length ? "Nothing open on Jorge's own jobs. Has calls to offer for the others." : "Nothing is open. Asking what Jorge needs.", jobs: [] });
   }
   const seen = new Set<string>(), voice = await callVoice(admin);
-  for (const c of [...picks.values()].slice(0, CALLS_A_LOOK * 2)) {
+  for (const c of [...picks.values()]) {
     const who = free.find((p) => p.code === c.person.trim().split(/\s/)[0]);
-    if (!who || seen.has(who.key) || result.called.length >= CALLS_A_LOOK) continue;
+    if (!who || seen.has(who.key) || result.called.length >= MOST_AT_ONCE) continue;
     seen.add(who.key);
     const items = c.jobs.flatMap((x): (CallItem & { question: string })[] => {
       const j = jobOf.get(x.job.trim().split(/\s/)[0]);
