@@ -85,7 +85,7 @@ export function briefIn(o: { name: string | null; role: CallRole; today: string;
     o.noPhone?.length ? `No phone number on file, so you can't call them: ${o.noPhone.join(", ")}.` : "",
   ].filter(Boolean).join("\n\n");
 }
-export const openingIn = (name: string | null) => `Hey${name ? ` ${name}` : ""}, Penney Construction's AI scheduler, on a transcribed line. What's going on?`;
+export const openingIn = (name: string | null) => `Hey${name ? ` ${name}` : ""}, Penney Construction's AI scheduler here, call's transcribed. What's going on?`;
 
 export function brief(o: { name: string; role: CallRole; today: string; workDate: string; now: string; items: CallItem[]; days: string[]; noPhone?: string[] }): string {
   return [
@@ -100,7 +100,7 @@ export function brief(o: { name: string; role: CallRole; today: string; workDate
 /** Said word for word, in one breath: who it is, that it is an AI, and that the call is written down. Massachusetts wants everybody told. */
 export const opening = (name: string, workDate: string) => {
   const day = new Date(`${workDate}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
-  return `Hey ${name}, it's Penney Construction's AI scheduler, on a transcribed line. Quick one about ${day}, you got a sec?`;
+  return `Hey ${name}, Penney Construction's AI scheduler here, call's transcribed. Got a sec about ${day}?`;
 };
 
 export const TOOLS = [

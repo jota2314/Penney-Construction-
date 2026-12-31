@@ -73,8 +73,8 @@ export function ScheduleCalls({ data }: { data: CallsData }) {
     try {
       const { error, result } = await lookNow();
       const parts = result ? [
-        result.skipped, result.noPhone.length ? `No phone number for ${result.noPhone.join(", ")}.` : null, ...result.failed,
-        !result.skipped && !result.called.length && !result.failed.length ? "Nothing needs a call right now." : null,
+        result.skipped, result.emailed.length ? `Emailed ${result.emailed.join(", ")}.` : null, result.noPhone.length ? `No phone number for ${result.noPhone.join(", ")}.` : null, ...result.failed,
+        !result.skipped && !result.called.length && !result.emailed.length && !result.failed.length ? "Nothing needs a call right now." : null,
       ].filter(Boolean) : [];
       setMessage(error ?? (parts.join(" ") || null));
     } catch {
@@ -116,7 +116,7 @@ export function ScheduleCalls({ data }: { data: CallsData }) {
         </div>
         {sure && (
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/50 bg-primary/10 p-3 text-sm">
-            <span className="mr-auto font-medium">Start calling real crew, PMs and subs?</span>
+            <span className="mr-auto font-medium">Start calling real crew, PMs and subs? Anyone with no phone number gets his questions by email, from your address.</span>
             <Button size="sm" variant="outline" onClick={() => setSure(false)}>Not yet</Button>
             <Button size="sm" disabled={busy} onClick={() => pickMode("team")}>Yes, call everybody</Button>
           </div>

@@ -3,7 +3,7 @@ import type { CallView } from "@/lib/actions/schedule-calls";
 export type Kind = "live" | "ring" | "good" | "missed" | "bad";
 type C = Pick<CallView, "status" | "outcome" | "notes" | "transcript" | "detail">;
 const WORDS: Record<string, string> = {
-  settled: "Settled", partly: "Partly settled", busy: "Bad time", refused: "Didn't want to talk", stop: "No more calls",
+  emailed: "Emailed", settled: "Settled", partly: "Partly settled", busy: "Bad time", refused: "Didn't want to talk", stop: "No more calls",
   wrong_person: "Wrong person", voicemail: "Voicemail", emergency: "Somebody was hurt", hung_up: "Hung up early", silent: "Nobody spoke",
 };
 const spoke = (c: C) => c.transcript.some((t) => t.by === "person");
