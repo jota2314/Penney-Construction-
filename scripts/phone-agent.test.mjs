@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadCalls } from "./phone-agent-load.mjs";
-const { startLine, isEcho, phoneRobot, checkNote, someoneHurt, noteLine, opening, checkOrder, TALKER, brief, briefIn } = loadCalls();
+const { startLine, isEcho, phoneRobot, checkNote, someoneHurt, noteLine, opening, checkOrder, TALKER, brief, briefIn, briefBoss } = loadCalls();
 const ITEMS = [{ code: "J1", projectId: "p1", job: "Alder Street", ask: "Is rough electrical on Monday", options: "Tuesday" }];
 const DAY = "2027-01-04";
 const note = (o = {}) => ({ type: "tool_use", id: `t${Math.random()}`, name: "write_down", input: { job: "J1", day: DAY, coming: "yes", time: "07:00", crew: 2, work: "rough electrical", needs: "", words: "we'll be there at seven", ...o } });
@@ -146,6 +146,13 @@ test("he only swears with Penney's own people", () => {
   for (const role of ["crew", "pm", "office"]) { assert.match(brief({ ...o, role }), sweary); assert.match(briefIn({ ...o, role }), sweary); }
   assert.match(brief({ ...o, role: "sub" }), clean); assert.match(briefIn({ ...o, role: "sub" }), clean); assert.match(briefIn({ ...o, name: null, role: "crew" }), clean);
   assert.doesNotMatch(TALKER, /shit|damn/);
+  assert.match(briefIn({ ...o, name: null, role: "crew" }), /No jokes/);
+});
+
+test("only the ones who run jobs get called names, and only on their own phone", () => {
+  const can = { name: "Milton", profileId: null, sure: true, people: [], jobs: [], rows: [] }, o = { name: "Vic", today: DAY, workDate: DAY, now: "9 AM", items: [], days: [DAY], missed: "" };
+  assert.match(briefBoss(can), /dickhead/); assert.doesNotMatch(briefBoss({ ...can, sure: false }), /dickhead/);
+  for (const role of ["crew", "sub", "pm", "office"]) assert.doesNotMatch(brief({ ...o, role }) + briefIn({ ...o, role }) + TALKER, /dickhead|numbnuts/);
 });
 
 test("our own job codes never reach the person an order goes to", () => {
