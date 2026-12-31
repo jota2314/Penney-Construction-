@@ -12,7 +12,7 @@ const CO = (id, pm, o = {}) => P(id, pm, { kind: "send_change_order", change_ord
 const TEAM = ["jorge", "ryan", "howie", "milton"].map((n) => ({ key: `employee:${n}`, profileId: n, name: n[0].toUpperCase() + n.slice(1), role: "pm", phone: `+1${n}`, email: `${n}@x` }));
 function world(o = {}) {
   process.env.NODE_ENV = o.env ?? "production";
-  const rung = [], sent = [], calls = [...(o.calls ?? [])], max_pushes = o.pushes ?? [];
+  const rung = [], sent = [], mail = [], calls = [...(o.calls ?? [])], max_pushes = o.pushes ?? [];
   const tables = {
     max_pushes, schedule_calls: calls, app_settings: o.set === null ? [] : [{ key: "max_push_calls", value: o.set ?? "on" }],
     profiles: [...TEAM.map((t) => ({ id: t.profileId, email: t.email, full_name: `${t.name} X`, role: "project_manager" })), { id: "jorge2", email: "jorge2@x", role: "owner" }],
@@ -31,7 +31,7 @@ function world(o = {}) {
   const day = { todayET: () => DAY, addDays: add, etParts: () => ({ hour: o.hour ?? 9 }), etTimeLabel: () => "9:05 AM" }, run = { workDateAfter: (d) => add(d, o.holiday ? 2 : 1) };
   const missed = (r) => r.status === "no_answer" || ["voicemail", "busy"].includes(r.outcome ?? "");
   const push = src("push", (n) => ({
-    "@/lib/auth/role-access": { JORGE_EMAILS: ["jorge@x", "jorge2@x"] }, "@/lib/sub-portal/et-day": day, "@/lib/tomorrow/run": run, "@/lib/subs/sub-digest": { shortJobName: (x) => x }, "./push-words": words,
+    "@/lib/auth/role-access": { JORGE_EMAILS: ["jorge@x", "jorge2@x"] }, "@/lib/sub-portal/et-day": day, "@/lib/tomorrow/run": run, "@/lib/subs/sub-digest": { shortJobName: (x) => x }, "./push-words": words, "./talk": { plainWords: (s) => s.toLowerCase().trim() }, "./send-as": { sendAs: async (_a, me, _p, to, items, cc) => { mail.push([me, to.email, items[0].text, cc]); if (o.mailBroken) throw new Error("Gmail refused"); } },
     "@/lib/change-orders/service": { sendChangeOrderToClient: async (_a, who, id) => { sent.push([who.email, id]); if (o.mailBroken) throw new Error("Gmail refused"); return { to: "client@x" }; } },
   })[n] ?? {});
   const orders = src("orders", (n) => ({
@@ -40,7 +40,7 @@ function world(o = {}) {
     "./look": { callMode: async () => o.mode ?? "jorge", callVoice: async () => "v", closeOldCalls: async () => {}, missed, reachable: async () => TEAM, officePeople: async () => [] }, "./talk": { brief: () => "b", briefBoss: () => "", emailGate: () => () => ({}) }, "./main-words": { listenFor: () => [] }, "./twilio": { placeCall: async (to) => (rung.push(to), "sid") },
   })[n] ?? {});
   const take = (who, slot = `push-${DAY}-1`, sure = true, more = {}) => push.takePushes({ from }, { id: "call", slot, can_do: { name: who, profileId: who, sure, ...more } });
-  return { rung, sent, calls, list: max_pushes, take, ring: () => orders.pushCalls({ from }) };
+  return { rung, sent, mail, calls, list: max_pushes, take, ring: () => orders.pushCalls({ from }) };
 }
 const say = (code, answer, o = {}) => ({ code, answer, day: "", said: "", ...o });
 
@@ -79,6 +79,19 @@ test("a send that breaks is said straight and never tried again by itself", asyn
 });
 test("a change order somebody already sent closes by itself, with no call", async () => {
   const w = world({ pushes: [CO("1", "howie")], cos: [{ id: "co-1", project_id: "job-1", status: "submitted", sent_to_client_at: "x" }] }); await w.ring(); assert.equal(w.rung.length, 0); assert.equal(w.list[0].status, "done");
+});
+test("a change order sent before and never signed can go again, once, and a signed one can't", async () => {
+  const p = CO("1", "howie", { created_at: "2027-01-02T10:00:00Z" }), co = { id: "co-1", project_id: "job-1", status: "submitted", sent_to_client_at: "2026-11-18T10:00:00Z" };
+  assert.deepEqual((await world({ pushes: [{ ...p }], cos: [co] }).take("howie")).jobs, ["Job 1"]);
+  assert.equal(await world({ pushes: [{ ...p }], cos: [{ ...co, client_signed_at: "x" }] }).take("howie"), undefined); assert.equal(await world({ pushes: [{ ...p }], cos: [{ ...co, sent_to_client_at: "2027-01-03T10:00:00Z" }] }).take("howie"), undefined);
+});
+test("an email is read out, goes on one yes from their own mail with Ryan on copy, and only to who is on the job", async () => {
+  const w = world({ pushes: [P("1", "howie", { to_name: "Abi", to_email: "abi@k" }), P("2", "howie")] }), t = await w.take("howie");
+  assert.match(await t.run(say("P1", "email", { said: "The blower fits." }), 2), /NOT SENT YET.*The blower fits/); assert.match(await t.run(say("P1", "email"), 2), /NOT SENT YET/); assert.equal(w.mail.length, 0);
+  assert.match(await t.run(say("P1", "email"), 3), /^SENT to Abi/); assert.deepEqual(w.mail, [["howie", "abi@k", "The blower fits.", "rpenney@penneyconstructioninc.com"]]);
+  assert.equal(w.list[0].status, "open"); assert.equal(w.list[0].next_on, "2027-01-06"); await t.run(say("P1", "email"), 4); assert.equal(w.mail.length, 1);
+  assert.match(await t.run(say("P2", "email", { said: "hi" }), 5), /nobody to email/); await t.finish(false); assert.equal(w.list[0].next_on, "2027-01-06");
+  const b = world({ pushes: [P("1", "howie", { to_name: "Abi", to_email: "abi@k" })], mailBroken: true }), u = await b.take("howie"); await u.run(say("P1", "email", { said: "x" }), 2); assert.match(await u.run(say("P1", "email"), 3), /NOT SENT/); assert.equal(b.list[0].status, "stuck");
 });
 test("nobody else can settle or send: another person's code, an unsure phone, the office", async () => {
   const w = world({ pushes: [CO("1", "howie")] }); assert.equal(await w.take("milton"), undefined); assert.equal(await w.take("howie", "in-1", false), undefined); assert.equal(await w.take("howie", "in-1", true, { lookOnly: true }), undefined);

@@ -25,7 +25,7 @@ export function signatureOf(p: { name: string; email: string; phone?: string | n
 }
 
 /** One email from this person's own mailbox, signed by them. Never from anybody else's: if theirs is not connected, it fails. */
-export async function sendAs(admin: Admin, profileId: string | null, phone: string | null, to: { name: string; email: string }, items: { job: string; text: string }[]): Promise<void> {
+export async function sendAs(admin: Admin, profileId: string | null, phone: string | null, to: { name: string; email: string }, items: { job: string; text: string }[], cc?: string): Promise<void> {
   if (!profileId) throw new Error("no mailbox on file for whoever asked");
   const { data: me, error } = await admin.from("profiles").select("full_name, email, google_refresh_token").eq("id", profileId).maybeSingle();
   if (error) throw new Error(error.message);
@@ -33,7 +33,7 @@ export async function sendAs(admin: Admin, profileId: string | null, phone: stri
   if (!token || !me?.email) throw new Error("their Gmail is not connected to the app, they need to sign in again");
   const name = (me.full_name as string | null) ?? "Penney Construction", jobs = [...new Set(items.map((i) => i.job).filter(Boolean))];
   await sendEmailWithAccessToken({
-    to: to.email, subject: jobs.join(", ") || `Quick note from ${name.split(/\s+/)[0]}`, signature: signatureOf({ name, email: me.email as string, phone }),
+    to: to.email, ...(cc && cc !== (me.email as string).toLowerCase() ? { cc } : {}), subject: jobs.join(", ") || `Quick note from ${name.split(/\s+/)[0]}`, signature: signatureOf({ name, email: me.email as string, phone }),
     body: [`Hi ${escapeHtml(to.name.split(/[\s,]+/)[0])},`, ...items.map((i) => `${jobs.length > 1 && i.job ? `<b>${escapeHtml(i.job)}:</b> ` : ""}${escapeHtml(bare(i.text))}`), `Thanks,\n${escapeHtml(name.split(/\s+/)[0])}`].join("\n\n"),
   }, token);
 }

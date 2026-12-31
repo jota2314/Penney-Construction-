@@ -20,3 +20,5 @@ create unique index if not exists max_pushes_one_per_change_order on public.max_
 create index if not exists max_pushes_open on public.max_pushes (next_on) where status = 'open';
 alter table public.max_pushes enable row level security;
 revoke all on public.max_pushes from anon, authenticated;
+-- Somebody on the job he may offer to email, checked against the job's own records before it is saved.
+alter table public.max_pushes add column if not exists to_name text, add column if not exists to_email text;
