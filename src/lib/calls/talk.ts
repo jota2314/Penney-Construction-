@@ -220,10 +220,10 @@ export function isEcho(said: string, agent: string, cutOff: boolean): boolean {
 }
 
 /** One line per answer, for the evening plan and the next look. */
-export function noteLine(n: CallNote, who: string, when: string): string {
+export function noteLine(n: CallNote, who: string, when: string, by = "phone call"): string {
   const said = { yes: "coming", no: "NOT coming", maybe: "not sure", none: "no answer about coming" }[n.coming];
   return [
-    `- ${when} phone call with ${who}: ${n.day} ${said}`, n.time && `at ${n.time}`, n.crew && `${n.crew} people`, n.work && `work: ${n.work}`,
+    `- ${when} ${by} with ${who}: ${n.day} ${said}`, n.time && `at ${n.time}`, n.crew && `${n.crew} people`, n.work && `work: ${n.work}`,
     n.needs && `needs first: ${n.needs}`, n.words && `said "${n.words}"`,
   ].filter(Boolean).join(", ");
 }
@@ -237,13 +237,13 @@ export interface CanDo {
   name: string; profileId: string | null;
   /** False when they called in and the phone company could not vouch for the number. */
   sure: boolean;
-  people: { code: string; key: string; name: string; what: string; phone: boolean; email: boolean }[];
+  people: { code: string; key: string; name: string; what: string; phone: boolean; email: boolean; text?: boolean }[];
   jobs: { code: string; projectId: string; job: string; pm: string }[];
   rows: { code: string; id: string; projectId: string; start: string; end: string; text: string }[];
   /** Who he has questions for and may not call until Jorge says so. */
   waiting?: string[];
 }
-export type OrderKind = "call" | "email" | "add" | "move" | "take_off";
+export type OrderKind = "call" | "email" | "text" | "add" | "move" | "take_off";
 export interface Order {
   id: string; at: string; kind: OrderKind; who: string[]; projectId: string | null; job: string; day: string; row: string | null; text: string;
   /** asked: once we hang up. confirm: call them back on their own number first. */
@@ -269,9 +269,16 @@ export const DO_TOOL = {
   },
 };
 
+/** He is only told he can text once somebody really can be texted. */
+export function doTool(can: CanDo) {
+  if (!can.people.some((p) => p.text)) return DO_TOOL;
+  const s = DO_TOOL.input_schema, kind = { type: "string", enum: ["call", "text", "email", "add", "move", "take_off"], description: `text: send somebody marked "text ok" one short question or message. ${s.properties.kind.description}` };
+  return { ...DO_TOOL, description: DO_TOOL.description.replace("call or email", "call, text or email"), input_schema: { ...s, properties: { ...s.properties, kind } } };
+}
+
 /** Nothing is done on a code we did not hand out. */
 export function checkOrder(raw: unknown, can: CanDo, today: string, last: string): { order: Omit<Order, "id" | "at" | "status" | "result"> } | { error: string } {
-  const r = (raw ?? {}) as Record<string, unknown>, kind = (["call", "email", "add", "move", "take_off"] as const).find((k) => k === r.kind);
+  const r = (raw ?? {}) as Record<string, unknown>, kind = (["call", "text", "email", "add", "move", "take_off"] as const).find((k) => k === r.kind);
   if (!kind) return { error: "Unknown kind." };
   const codes = Array.isArray(r.who) ? r.who.map((c) => text(c, 12)).filter(Boolean) : [];
   const who = codes.map((c) => can.people.find((p) => p.code === c));
@@ -280,7 +287,7 @@ export function checkOrder(raw: unknown, can: CanDo, today: string, last: string
   const job = line ? can.jobs.find((j) => j.projectId === line.projectId) : can.jobs.find((j) => j.code === jobCode);
   const day = text(r.day, 10), words = text(r.text, 600).replace(/ ?\(?\bJ\d{1,2}\b\)?/g, ""), keys = who.map((p) => p!.key);
   if (jobCode && !job) return { error: "No such job. Ask which job they mean." };
-  if (kind === "call" || kind === "email") {
+  if (kind === "call" || kind === "text" || kind === "email") {
     if (keys.length !== 1) return { error: "One person at a time." };
     if (!words) return { error: "Say in text what to ask or tell them." };
   } else {
@@ -301,13 +308,13 @@ export function briefBoss(can: CanDo, o: { waiting?: string[]; came?: string[]; 
 - Board changes happen the moment you use do_it. If the person, job and day are clear, do it and say what you did in a few words. If one is unclear, ask that one thing first. Never guess.
 - If the tool says NOT DONE, tell them straight. Lines without an R code, like inspections and long plan steps, are on the board but can't be moved by phone. Say it like that right away, write it down, and never say you moved it.
 - Whether this is really ${can.name} is checked for you. Never question it or refuse an order over it.
-- Emails go out right after the call too. You can't text yet. You only email or call people on the list, never a client.
+${can.people.some((p) => p.text) ? "- Texts and emails go out right after the call too. You can only text people marked text ok, because the rest have not agreed to it. Offer to call them instead." : "- Emails go out right after the call too. You can't text yet."} You only reach people on the list, never a client.
 - What you find out shows on the Job Board. Don't promise to call ${can.name} back with it.`,
     can.sure ? "" : `The phone company could not confirm this is really ${can.name}'s phone. Take the orders with do_it all the same. The tool holds them and calls ${can.name} right back to confirm, so say that.`,
     o.confirm?.length ? `Somebody just called you as ${can.name} and asked for this. You are calling ${can.name}'s own number to check. Say what was asked in a few words, and if they say yes, do each one with do_it:\n${o.confirm.map((l) => `- ${l}`).join("\n")}` : "",
     o.came?.length ? `What came of the calls ${can.name} asked for earlier:\n${o.came.map((l) => `- ${l}`).join("\n")}` : "",
     o.waiting?.length ? `Still open on jobs that belong to other people. You have not called them, because calling is set to only Jorge right now. You already offered in your opening line to call them. Never ask Jorge these questions. On a yes, use do_it once for every line below, all in that same turn, then ask if there's anything else:\n${o.waiting.map((l) => `- ${l}`).join("\n")}` : "",
-    `People you can call, email or put on a job:\n${can.people.map((p) => `${p.code} ${p.name}, ${p.what}${p.phone ? "" : p.email ? " (no number, email only)" : " (no number or email, can only go on the board)"}`).join("\n")}`,
+    `People you can call, email or put on a job:\n${can.people.map((p) => `${p.code} ${p.name}, ${p.what}${p.text ? " (text ok)" : p.phone ? "" : p.email ? " (no number, email only)" : " (no number or email, can only go on the board)"}`).join("\n")}`,
     `Every job, its PM and what the board says:\n${can.jobs.map((j) => `${j.code} ${j.job}. PM: ${j.pm}${can.rows.filter((x) => x.projectId === j.projectId).map((x) => `\n  ${x.code ? `${x.code} ` : ""}${x.start === x.end ? x.start : `${x.start} to ${x.end}`}: ${x.text}`).join("")}`).join("\n")}`,
   ].filter(Boolean).join("\n\n");
 }

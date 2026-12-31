@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { pokeBoard } from "@/lib/calls/board";
 import { lookAndCall } from "@/lib/calls/look";
-import { answerOurNumber, phoneMissing } from "@/lib/calls/twilio";
+import { answerTexts, textsOn } from "@/lib/calls/texts";
+import { answerOurNumber, phoneMissing, readOurTexts } from "@/lib/calls/twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const maxDuration = 300;
@@ -14,11 +15,17 @@ export async function GET(request: Request) {
   if (!phoneMissing().length) {
     await answerOurNumber().then((s) => console.log("[calls] answering our number:", s), (e) => console.error("[calls] number check failed", e instanceof Error ? e.message : "unknown"));
   }
+  const admin = createAdminClient();
+  // Any text that came in and was not answered. Does nothing while texting is off.
+  await (async () => {
+    if (!(await textsOn(admin))) return;
+    console.log("[texts] reading our number:", await readOurTexts(), await answerTexts(admin));
+  })().catch((e) => console.error("[texts] check failed", e instanceof Error ? e.message.slice(0, 200) : "unknown"));
   // Anything a call left behind that never reached the board.
   await pokeBoard();
   try {
-    const r = await lookAndCall(createAdminClient());
-    console.log("[calls] look", { skipped: r.skipped ?? null, called: r.called.length, noPhone: r.noPhone.length, failed: r.failed.length });
+    const r = await lookAndCall(admin);
+    console.log("[calls] look", { skipped: r.skipped ?? null, called: r.called.length, texted: r.texted.length, noPhone: r.noPhone.length, failed: r.failed.length });
     return NextResponse.json(r);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

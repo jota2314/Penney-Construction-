@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { lookNow, saveMyCell, setCallMode, type CallsData, type CallView } from "@/lib/actions/schedule-calls";
 import { cn } from "@/lib/utils";
 import { kindOf, stateOf } from "./call-state";
+import { Texting } from "./texting";
 import { VoicePicker } from "./voice-picker";
 import { Switchboard, Wave } from "./switchboard";
 
@@ -74,8 +75,8 @@ export function ScheduleCalls({ data }: { data: CallsData }) {
     try {
       const { error, result } = await lookNow();
       const parts = result ? [
-        result.skipped, result.emailed.length ? `Emailed ${result.emailed.join(", ")}.` : null, result.noPhone.length ? `No phone number for ${result.noPhone.join(", ")}.` : null, ...result.failed,
-        !result.skipped && !result.called.length && !result.emailed.length && !result.failed.length ? "Nothing needs a call right now." : null,
+        result.skipped, result.texted.length ? `Texted ${result.texted.join(", ")}.` : null, result.emailed.length ? `Emailed ${result.emailed.join(", ")}.` : null, result.noPhone.length ? `No phone number for ${result.noPhone.join(", ")}.` : null, ...result.failed,
+        !result.skipped && !result.called.length && !result.texted.length && !result.emailed.length && !result.failed.length ? "Nothing needs a call right now." : null,
       ].filter(Boolean) : [];
       setMessage(error ?? (parts.join(" ") || null));
     } catch {
@@ -140,6 +141,7 @@ export function ScheduleCalls({ data }: { data: CallsData }) {
         <Answers calls={data.calls} today={data.today} onPick={open} />
         {shown && <Conversation key={shown.id} ref={conversation} call={shown} />}
       </div>
+      <Texting approved={data.texts.approved} on={data.texts.on} today={data.today} />
       <VoicePicker current={data.voice} ready={!data.missing.length && !!data.phoneEnd && !live} />
       {data.calls.length > 0 && <Log calls={data.calls} picked={shown?.id ?? null} onPick={open} />}
     </div>

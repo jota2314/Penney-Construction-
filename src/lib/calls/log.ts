@@ -1,6 +1,7 @@
 import "server-only";
 import { addDays, etDate, etStartOfDay, etTimeLabel } from "@/lib/sub-portal/et-day";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { isText } from "./text-talk";
 import { noteLine, type CallItem, type CallNote, type CallRole, type CanDo, type Order, type Turn } from "./talk";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -8,7 +9,8 @@ type Admin = ReturnType<typeof createAdminClient>;
 export interface CallRow {
   id: string; created_at: string; updated_at: string; slot: string; person_key: string; person_name: string; role: CallRole;
   work_date: string; why: string; items: CallItem[]; brief: string;
-  status: "planned" | "calling" | "talking" | "done" | "no_answer" | "failed";
+  /** texted: we sent a text and wait for the answer. */
+  status: "planned" | "calling" | "talking" | "texted" | "done" | "no_answer" | "failed";
   outcome: string | null; call_sid: string | null; notes: CallNote[]; transcript: Turn[]; detail: string | null;
   can_do: CanDo | null; orders: Order[];
 }
@@ -29,7 +31,7 @@ export function callEvidence(rows: CallRow[]): { byProject: Map<string, string[]
     if (r.person_key.startsWith("unknown:") || r.person_key === "voice-test") continue;
     const when = `${etDate(r.created_at)} ${etTimeLabel(r.created_at)}`;
     const who = r.role === "sub" ? r.person_name : `${r.person_name} (Penney)`;
-    for (const n of r.notes ?? []) add(n.projectId, noteLine(n, who, when));
+    for (const n of r.notes ?? []) add(n.projectId, noteLine(n, who, when, isText(r.slot) ? "text" : "phone call"));
     // A board change they ordered on the phone. The board shows it too, this says who wanted it.
     for (const x of r.orders ?? []) if (x.status === "done" && x.projectId && ["add", "move", "take_off"].includes(x.kind)) add(x.projectId, `- ${when} ${who} ordered this on the phone and it is on the board: ${x.result.replace(/^Done\. /, "")}`);
     // A call that broke off may have said more than got written down.

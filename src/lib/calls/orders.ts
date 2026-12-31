@@ -9,6 +9,7 @@ import { planContext } from "@/lib/tomorrow/propose";
 import { workDateAfter } from "@/lib/tomorrow/run";
 import { cameOf, canDo, isBoss } from "./can";
 import { recentCalls, type CallRow } from "./log";
+import { askByText, canText } from "./texts";
 import { callVoice, canEmail, emailPerson, reachable } from "./look";
 import { brief, briefBoss, checkOrder, spokenDay, type CallItem, type CanDo, type Order } from "./talk";
 import { placeCall } from "./twilio";
@@ -76,6 +77,12 @@ export function takeOrders(admin: Admin, row: CallRow) {
     const person = can.people.find((p) => p.key === o.who[0]), first = person?.name.split(/[\s,]/)[0];
     if (orders.length >= 20) return "NOT DONE. That's a lot for one call. The rest has to wait for the next one.";
     if (!can.sure) { o.status = "confirm"; answer = `Held. Say you'll call ${can.name} right back on their own number to confirm, then say bye and end the call.`; }
+    else if (o.kind === "text") {
+      const { hour } = etParts(new Date());
+      if (!person!.text) return `NOT DONE. ${first} has not agreed to get texts.${person!.phone ? " Offer to call instead." : person!.email ? " Offer to email instead." : ""}`;
+      if (hour < OPEN || hour >= CLOSE) return `NOT DONE. It's too late or too early to text ${first}. Offer another time.`;
+      answer = "Set. The text goes out when this call ends.";
+    }
     else if (o.kind === "call" || o.kind === "email") {
       const { hour } = etParts(new Date());
       if (o.kind === "call" && !person!.phone && person!.email) o.kind = "email";
@@ -97,8 +104,8 @@ export function takeOrders(admin: Admin, row: CallRow) {
 }
 
 /** After a call: make the calls and send the emails they asked for. */
-export async function runOrders(admin: Admin): Promise<{ called: number; emailed: number; failed: number }> {
-  const out = { called: 0, emailed: 0, failed: 0 }, at = new Date(), today = todayET(at);
+export async function runOrders(admin: Admin): Promise<{ called: number; texted: number; emailed: number; failed: number }> {
+  const out = { called: 0, texted: 0, emailed: 0, failed: 0 }, at = new Date(), today = todayET(at);
   const rows = await recentCalls(admin, today, 0);
   const due = rows.filter((r) => (r.status === "done" || Date.now() - Date.parse(r.updated_at) > 7 * 60_000) && (r.orders ?? []).some((o) => (o.status === "asked" || o.status === "confirm") && Date.now() - Date.parse(o.at) < 2 * 3_600_000));
   if (!due.length || process.env.NODE_ENV !== "production") return out;
@@ -120,7 +127,7 @@ export async function runOrders(admin: Admin): Promise<{ called: number; emailed
     const ring = async (key: string, slot: string, why: string, items: CallItem[], confirm?: string[]) => {
       const who = people.find((p) => p.key === key);
       if (!who?.phone) throw new Error("No number on file");
-      const boss = isBoss(who) ? canDo(ctx, people, who, true) : null;
+      const boss = isBoss(who) ? canDo(ctx, people, who, true, await canText(admin, people)) : null;
       const text = [brief({ name: who.name, role: who.role, today, workDate, now: etTimeLabel(at), items, days: ahead, from: confirm ? undefined : from }), boss && briefBoss(boss, { confirm, came: cameOf(rows, who.key) })].filter(Boolean).join("\n\n");
       const { data, error: e } = await admin.from("schedule_calls").insert({ slot, person_key: key, person_name: who.name, role: who.role, work_date: workDate, why, items, brief: text, can_do: boss, status: "calling" }).select("id").single();
       if (e) throw new Error(e.message);
@@ -140,6 +147,14 @@ export async function runOrders(admin: Admin): Promise<{ called: number; emailed
       for (const key of new Set(go.filter((o) => o.kind === "call").map((o) => o.who[0]))) {
         const mine = go.filter((o) => o.kind === "call" && o.who[0] === key);
         await attempt(mine, "Called", () => ring(key, `ask-${r.id}`, `${from} asked for this call.`, mine.map((o, i) => ({ code: ctx.jobs.find((j) => j.p.id === o.projectId)?.ref ?? `X${i + 1}`, projectId: o.projectId ?? "", job: o.job || "General", ask: o.text, options: "" }))));
+      }
+      for (const key of new Set(go.filter((o) => o.kind === "text").map((o) => o.who[0]))) {
+        const mine = go.filter((o) => o.kind === "text" && o.who[0] === key), who = people.find((p) => p.key === key);
+        await attempt(mine, "Texted", async () => {
+          if (!who) throw new Error("Not on the list any more");
+          await askByText(admin, who, { slot: `text-ask-${r.id}`, why: `${from} asked for this text.`, workDate, from, items: mine.map((o, i) => ({ code: `X${i + 1}`, projectId: o.projectId ?? "", job: o.job || "Schedule", ask: o.text, options: "", question: o.text })) });
+          out.texted++;
+        });
       }
       for (const key of new Set(go.filter((o) => o.kind === "email").map((o) => o.who[0]))) {
         const mine = go.filter((o) => o.kind === "email" && o.who[0] === key), who = people.find((p) => p.key === key);

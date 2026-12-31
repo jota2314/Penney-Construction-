@@ -6,13 +6,35 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { planContext } from "@/lib/tomorrow/propose";
 import { workDateAfter } from "@/lib/tomorrow/run";
 import { recentCalls } from "./log";
-import { callMode, callVoice, reachable } from "./look";
+import { callMode, callVoice, reachable, type Reach } from "./look";
+import { canText } from "./texts";
 import { cameOf, canDo, isBoss } from "./can";
 import { briefBoss, briefIn, type CallItem } from "./talk";
 import { callXml, sayXml, usPhone } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
 const KNOWN_A_DAY = 12, UNKNOWN_A_DAY = 3, ALL_UNKNOWN_A_DAY = 25, DAYS_AHEAD = 10, JOBS = 14;
+
+/** The jobs this person may hear about, with what the board says on them. */
+export function mayHear(ctx: Awaited<ReturnType<typeof planContext>>, who: Reach, today: string, workDate: string): CallItem[] {
+  const id = who.key.split(":")[1], until = addDays(today, DAYS_AHEAD);
+  return ctx.jobs.flatMap((j) => {
+    const coming = j.rows.filter((r) => (r.end_date ?? r.start_date ?? "") >= today && (r.start_date ?? "") <= until);
+    // A sub or a crew member hears about the days he is on himself. The people who run jobs hear the whole job.
+    const mine = who.role === "sub" ? coming.filter((r) => (r.assigned_sub_ids ?? []).includes(id))
+      : who.role === "crew" ? coming.filter((r) => (r.assigned_employee_ids ?? []).includes(id)) : coming;
+    if (!mine.length || (who.role === "pm" && j.p.assigned_pm !== who.profileId && !coming.some((r) => (r.assigned_employee_ids ?? []).includes(id)))) return [];
+    const runs = who.role === "pm" || who.role === "office";
+    const plan = mine.slice(0, 8).map((r) => {
+      const names = runs ? [
+        ...(r.assigned_employee_ids ?? []).map((x) => ctx.person("employee", x)), ...(r.assigned_sub_ids ?? []).map((x) => ctx.person("sub", x)),
+      ].flatMap((p) => (p ? [p.name] : [])) : [];
+      const dates = r.end_date && r.end_date !== r.start_date ? `${r.start_date} to ${r.end_date}` : r.start_date;
+      return `${dates}: ${r.name}${names.length ? ` (${names.join(", ")})` : ""}${r.is_confirmed ? ", confirmed" : ", not confirmed"}`;
+    });
+    return [{ item: { code: j.ref, projectId: j.p.id as string, job: shortJobName(j.p.name), ask: plan.join("; "), options: "" }, soon: mine.some((r) => coversDay(r.start_date, r.end_date, workDate)) }];
+  }).sort((a, b) => Number(b.soon) - Number(a.soon)).slice(0, JOBS).map((x) => x.item);
+}
 
 /** Somebody dialed the company number. Work out who it is, what they may hear, and put the agent on. */
 export async function takeInbound(admin: Admin, from: string, sid: string, vouched = false): Promise<string> {
@@ -29,23 +51,7 @@ export async function takeInbound(admin: Admin, from: string, sid: string, vouch
     return sayXml("Hi, this is the scheduling line at Penney Construction. We already talked a few times today. Please try again tomorrow.");
   }
 
-  const id = who?.key.split(":")[1], until = addDays(today, DAYS_AHEAD);
-  const items: CallItem[] = !who ? [] : ctx.jobs.flatMap((j) => {
-    const coming = j.rows.filter((r) => (r.end_date ?? r.start_date ?? "") >= today && (r.start_date ?? "") <= until);
-    // A sub or a crew member hears about the days he is on himself. The people who run jobs hear the whole job.
-    const mine = who.role === "sub" ? coming.filter((r) => (r.assigned_sub_ids ?? []).includes(id!))
-      : who.role === "crew" ? coming.filter((r) => (r.assigned_employee_ids ?? []).includes(id!)) : coming;
-    if (!mine.length || (who.role === "pm" && j.p.assigned_pm !== who.profileId && !coming.some((r) => (r.assigned_employee_ids ?? []).includes(id!)))) return [];
-    const runs = who.role === "pm" || who.role === "office";
-    const plan = mine.slice(0, 8).map((r) => {
-      const names = runs ? [
-        ...(r.assigned_employee_ids ?? []).map((x) => ctx.person("employee", x)), ...(r.assigned_sub_ids ?? []).map((x) => ctx.person("sub", x)),
-      ].flatMap((p) => (p ? [p.name] : [])) : [];
-      const dates = r.end_date && r.end_date !== r.start_date ? `${r.start_date} to ${r.end_date}` : r.start_date;
-      return `${dates}: ${r.name}${names.length ? ` (${names.join(", ")})` : ""}${r.is_confirmed ? ", confirmed" : ", not confirmed"}`;
-    });
-    return [{ item: { code: j.ref, projectId: j.p.id as string, job: shortJobName(j.p.name), ask: plan.join("; "), options: "" }, soon: mine.some((r) => coversDay(r.start_date, r.end_date, workDate)) }];
-  }).sort((a, b) => Number(b.soon) - Number(a.soon)).slice(0, JOBS).map((x) => x.item);
+  const items: CallItem[] = who ? mayHear(ctx, who, today, workDate) : [];
 
   // Calling back after we rang them: we still need what that call was for.
   const last = who ? rows.find((r) => r.person_key === key && !r.slot.startsWith("in-")) : null;
@@ -55,7 +61,7 @@ export async function takeInbound(admin: Admin, from: string, sid: string, vouch
 
   const days: string[] = [];
   for (let d = workDate; days.length < 6; d = workDateAfter(d)) days.push(d);
-  const boss = who && isBoss(who) ? canDo(ctx, people, who, vouched) : null;
+  const boss = who && isBoss(who) ? canDo(ctx, people, who, vouched, await canText(admin, people)) : null;
   const role = who?.role ?? "sub", slot = `in-${sid}`;
   const { data, error } = await admin.from("schedule_calls").insert({
     slot, person_key: key, person_name: who?.name ?? "Somebody new", role, work_date: workDate, call_sid: sid, status: "calling",

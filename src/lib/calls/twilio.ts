@@ -7,6 +7,7 @@ export const LINE_PATH = "/api/schedule-calls/line";
 const appUrl = () => (process.env.APP_BASE_URL ?? "https://www.penneyconstruction.build").replace(/\/$/, "");
 const lineUrl = () => `${appUrl().replace(/^http/, "ws")}${LINE_PATH}`;
 const inboundUrl = () => `${appUrl()}/api/schedule-calls/inbound`;
+export const textUrl = () => `${appUrl()}/api/schedule-calls/text`;
 const RING = 25;
 /** Vercel closes a connection at 300 seconds, so Twilio ends the call a little before that. */
 export const TALK_SECONDS = 285;
@@ -39,11 +40,11 @@ export function signedByTwilio(signature: string | null): boolean {
 }
 
 /** The same check for a form Twilio posts: the address and every field in it. */
-export function signedForm(signature: string | null, form: URLSearchParams): boolean {
+export function signedForm(signature: string | null, form: URLSearchParams, url = inboundUrl()): boolean {
   const k = keys();
   if (!k || !signature) return false;
   const fields = [...form.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([n, v]) => n + v).join("");
-  return same(signature, createHmac("sha1", k.token).update(inboundUrl() + fields).digest("base64"));
+  return same(signature, createHmac("sha1", k.token).update(url + fields).digest("base64"));
 }
 
 const xml = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -68,7 +69,7 @@ async function api(path: string, body?: URLSearchParams) {
     method: body ? "POST" : "GET", body, signal: AbortSignal.timeout(10_000), cache: "no-store",
     headers: { authorization: `Basic ${Buffer.from(`${k.sid}:${k.token}`).toString("base64")}` },
   });
-  const data = (await r.json().catch(() => ({}))) as { sid?: string; status?: string; code?: number; incoming_phone_numbers?: { sid: string; voice_url: string | null; voice_application_sid: string | null; trunk_sid: string | null }[] };
+  const data = (await r.json().catch(() => ({}))) as { sid?: string; status?: string; code?: number; incoming_phone_numbers?: { sid: string; voice_url: string | null; voice_application_sid: string | null; trunk_sid: string | null; sms_url: string | null; sms_application_sid: string | null }[] };
   if (!r.ok) throw new Error(`Twilio said no (code ${Number(data.code) || r.status})`);
   return data;
 }
@@ -93,5 +94,23 @@ export async function answerOurNumber(): Promise<"on" | "turned on" | "used by s
   if (n.voice_url === inboundUrl()) return "on";
   if (n.voice_application_sid || n.trunk_sid || (n.voice_url && !/^https:\/\/demo\.twilio\.com\//.test(n.voice_url))) return "used by something else";
   await api(`IncomingPhoneNumbers/${n.sid}.json`, new URLSearchParams({ VoiceUrl: inboundUrl(), VoiceMethod: "POST" }));
+  return "turned on";
+}
+
+/** Twilio's code when the person texted STOP and it blocked us. */
+export const OPTED_OUT = "code 21610";
+/** Only texts.ts calls this, after it checked the switches and the person's yes. */
+export async function placeText(to: string, body: string): Promise<string> {
+  const data = await api("Messages.json", new URLSearchParams({ To: to, From: FROM, Body: body }));
+  if (!data.sid) throw new Error("Twilio gave no text id");
+  return data.sid;
+}
+/** Texts to the company number come to the agent. Like calls, a setup somebody made stays. */
+export async function readOurTexts(): Promise<"on" | "turned on" | "used by something else"> {
+  const n = (await api(`IncomingPhoneNumbers.json?PhoneNumber=${encodeURIComponent(FROM)}`)).incoming_phone_numbers?.[0];
+  if (!n) throw new Error("Our number is not on this Twilio account");
+  if (n.sms_url === textUrl()) return "on";
+  if (n.sms_application_sid || (n.sms_url && !/^https:\/\/demo\.twilio\.com\//.test(n.sms_url))) return "used by something else";
+  await api(`IncomingPhoneNumbers/${n.sid}.json`, new URLSearchParams({ SmsUrl: textUrl(), SmsMethod: "POST" }));
   return "turned on";
 }

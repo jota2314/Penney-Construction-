@@ -11,12 +11,12 @@ const BOSS_EMAILS = [...JORGE_EMAILS, "rpenney@penneyconstructioninc.com", "mand
 export const isBoss = (p: Pick<Reach, "email">) => !!p.email && BOSS_EMAILS.includes(p.email.trim().toLowerCase());
 export const isHim = (p: Pick<Reach, "email">) => !!p.email && JORGE_EMAILS.includes(p.email.trim().toLowerCase());
 
-export function canDo(ctx: Awaited<ReturnType<typeof planContext>>, people: Reach[], who: Reach, sure: boolean): CanDo {
+export function canDo(ctx: Awaited<ReturnType<typeof planContext>>, people: Reach[], who: Reach, sure: boolean, mayText?: Set<string>): CanDo {
   const pmName = new Map(people.flatMap((p) => (p.profileId ? [[p.profileId, p.name] as const] : [])));
   let n = 0;
   return {
     name: who.name.split(/\s+/)[0], profileId: who.profileId, sure,
-    people: people.filter((p) => p.key !== who.key).map((p) => ({ code: p.code, key: p.key, name: p.label, what: p.role === "pm" ? "runs jobs" : p.role, phone: !!p.phone, email: !!p.email })),
+    people: people.filter((p) => p.key !== who.key).map((p) => ({ code: p.code, key: p.key, name: p.label, what: p.role === "pm" ? "runs jobs" : p.role, phone: !!p.phone, email: !!p.email, ...(mayText?.has(p.key) ? { text: true } : {}) })),
     jobs: ctx.jobs.map((j) => ({ code: j.ref, projectId: j.p.id as string, job: shortJobName(j.p.name), pm: !j.p.assigned_pm ? "nobody yet" : j.p.assigned_pm === who.profileId ? `${who.name} (this person)` : pmName.get(j.p.assigned_pm as string) ?? "somebody not on the list" })),
     rows: ctx.jobs.flatMap((j) => j.rows.map((r) => {
       const names = [...(r.assigned_employee_ids ?? []).map((x) => ctx.person("employee", x)), ...(r.assigned_sub_ids ?? []).map((x) => ctx.person("sub", x))].flatMap((p) => (p ? [p.name] : []));

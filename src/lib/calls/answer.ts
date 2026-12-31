@@ -6,7 +6,7 @@ import { pokeBoard } from "./board";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
 import { takeOrders } from "./orders";
-import { DO_TOOL, opening, openingAsked, openingBack, openingIn, openingOffer, openingTry, phoneRobot, TALKER, TOLD, TOOLS as BASE } from "./talk";
+import { doTool, opening, openingAsked, openingBack, openingIn, openingOffer, openingTry, phoneRobot, TALKER, TOLD, TOOLS as BASE } from "./talk";
 import { TALK_SECONDS } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -20,7 +20,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   if (error) throw new Error(error.message);
   if (!data) return null;
   const row = data as unknown as CallRow, calledIn = row.slot.startsWith("in-");
-  const TOOLS = row.can_do ? [...BASE, DO_TOOL] : BASE, me = row.person_name.split(/\s+/)[0];
+  const TOOLS = row.can_do ? [...BASE, doTool(row.can_do)] : BASE, me = row.person_name.split(/\s+/)[0];
   // Told once is told. If it can't be looked up, he says it.
   const keys = [row.person_key, ...(row.can_do?.name === "Jorge" || row.person_key === "voice-test" ? ["jorge", "voice-test"] : [])];
   const [client, past] = await Promise.all([

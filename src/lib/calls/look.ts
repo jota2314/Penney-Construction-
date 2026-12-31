@@ -15,6 +15,8 @@ import { workDateAfter } from "@/lib/tomorrow/run";
 import { recentCalls, type CallRow } from "./log";
 import { cameOf, canDo, isBoss, isHim } from "./can";
 import { brief, briefBoss, spokenDay, type CallItem, type CallRole } from "./talk";
+import { isText, TEXT_RULES } from "./text-talk";
+import { askByText, canText } from "./texts";
 import { callStatus, phoneMissing, placeCall, usPhone } from "./twilio";
 import { VOICE_KEY, voiceOr } from "./voices";
 
@@ -58,6 +60,9 @@ const lookSchema = z.object({
     jobs: z.array(z.object({ job: z.string(), ask: z.string(), options: z.string(), question: z.string() })),
   })),
 });
+
+/** Only used when somebody may be texted, so nothing changes for the calls while texting is off. */
+const lookTextSchema = z.object({ calls: z.array(lookSchema.shape.calls.element.extend({ how: z.enum(["call", "text"]) })) });
 
 const LOOKER = `You run the schedule for Penney Construction, a residential builder. Through the day you go over every active job, make sure the coming work days are good, and phone somebody only when you need an answer you don't have and that person is the one who has it. These are busy people on job sites. Every call costs goodwill, so a check with no calls is a good check. Nobody reviews your choice, so decide. A voice agent makes the calls from what you write.
 
@@ -154,6 +159,8 @@ export async function closeOldCalls(admin: Admin, rows: CallRow[]) {
       const s = r.call_sid ? await callStatus(r.call_sid).catch(() => "") : "canceled";
       if (["no-answer", "busy", "canceled", "failed", "completed"].includes(s) || age > 10 * 60_000) next = { status: s === "failed" ? "failed" : "no_answer", outcome: s === "completed" ? "voicemail" : null };
     }
+    // No answer to a text: he may phone them instead. If they told us part of it, that stands.
+    if (r.status === "texted" && age > MISSED_GAP_MS) next = r.notes.length ? { status: "done", outcome: "partly" } : { status: "no_answer" };
     if (!next) continue;
     const { error } = await admin.from("schedule_calls").update({ ...next, updated_at: new Date().toISOString() }).eq("id", r.id).eq("status", r.status);
     if (error) throw new Error(error.message);
@@ -169,11 +176,11 @@ export function nextRound(at = new Date()): { date: string; hour: number } {
   return { date: workDateAfter(today), hour: FIRST_CHECK };
 }
 
-export interface LookResult { skipped?: string; called: string[]; emailed: string[]; noPhone: string[]; failed: string[] }
+export interface LookResult { skipped?: string; called: string[]; texted: string[]; emailed: string[]; noPhone: string[]; failed: string[] }
 
 /** One look over every job, then the calls it takes. now = somebody pressed the button. */
 export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Promise<LookResult> {
-  const none = (skipped: string): LookResult => ({ skipped, called: [], emailed: [], noPhone: [], failed: [] });
+  const none = (skipped: string): LookResult => ({ skipped, called: [], texted: [], emailed: [], noPhone: [], failed: [] });
   const mode = await callMode(admin);
   if (mode === "off") return none("Calling is off.");
   const missing = phoneMissing();
@@ -201,9 +208,10 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
   const rested = (key: string) => {
     // A call they made to us is not us bothering them.
     const mine = todays.filter((r) => r.person_key === key && !r.slot.startsWith("in-"));
-    if (mine.some((r) => r.status === "calling" || r.status === "talking" || r.status === "planned")) return false;
+    if (mine.some((r) => r.status === "calling" || r.status === "talking" || r.status === "planned" || r.status === "texted")) return false;
     if (o.now && key === him?.key) return mine.length < 15;
-    if (mine.some((r) => r.outcome === "emailed")) return false;
+    // Emailed already, or just asked us to stop texting: that is enough for one day.
+    if (mine.some((r) => r.outcome === "emailed" || r.outcome === "no_texts")) return false;
     // Somebody who talked to us can be asked something new. Somebody we missed gets one more try, later.
     const tries = mine.filter(missed);
     return !tries.length || (tries.length < TRIES_A_DAY && at.getTime() - Date.parse(tries[0].created_at) > MISSED_GAP_MS);
@@ -217,17 +225,22 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
   if (onlyHim && !him?.phone) return none("Put your cell number in first.");
   if (!free.length) return none("Everybody was already called.");
 
+  // A text nobody answered is followed by a call, not by another text.
+  const mayText = await canText(admin, onlyHim ? free.filter((p) => p === him) : free);
+  for (const r of todays) if (isText(r.slot) && missed(r)) mayText.delete(r.person_key);
+  if (o.now) mayText.clear();
+
   const prompt = [
     ctx.prompt, `It is ${etTimeLabel(at)}.`,
-    `## WHO CAN BE CALLED\n${free.map((p) => `${p.code} ${p.label}${p.phone ? "" : canEmail(p) ? " (email only)" : " (no phone number or email on file)"}`).join("\n")}`,
+    `## WHO CAN BE CALLED\n${free.map((p) => `${p.code} ${p.label}${mayText.has(p.key) ? " (text ok)" : p.phone ? "" : canEmail(p) ? " (email only)" : " (no phone number or email on file)"}`).join("\n")}`,
     `## CALLS MADE THE LAST FEW DAYS\n${rows.filter((r) => r.person_key !== "voice-test").map((r) => `- ${todayET(new Date(r.created_at))} ${etTimeLabel(r.created_at)} ${r.person_name}: ${r.outcome ?? r.status}, about ${r.items.map((i) => i.job).join(", ")}`).join("\n") || "- none"}`,
     onlyHim ? "Pick calls exactly as you would on a normal day, each question to the person who should answer it. Calls to anybody but Jorge wait until Jorge says go." : "",
   ].filter(Boolean).join("\n\n");
   const client = await getAnthropicClient(admin);
   await admin.from("app_settings").upsert({ key: LOOKING_KEY, value: at.toISOString() }, { onConflict: "key" });
   const message = await client.beta.messages.parse({
-    model: MODEL, max_tokens: 12_000, output_config: { effort: "medium", format: betaZodOutputFormat(lookSchema) },
-    system: LOOKER, messages: [{ role: "user", content: prompt }],
+    model: MODEL, max_tokens: 12_000, output_config: { effort: "medium", format: betaZodOutputFormat(mayText.size ? lookTextSchema : lookSchema) },
+    system: mayText.size ? `${LOOKER}\n\n${TEXT_RULES}` : LOOKER, messages: [{ role: "user", content: prompt }],
   }).finally(() => admin.from("app_settings").upsert({ key: LOOKING_KEY, value: "" }, { onConflict: "key" }));
   await logAiUsage({ endpoint: "schedule-call-look", model: message.model, supabase: admin, inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens });
   if (message.stop_reason !== "end_turn" || !message.parsed_output) throw new Error(`The look did not come back (${message.stop_reason})`);
@@ -237,9 +250,9 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
   const noPhone = people.filter((p) => !p.phone && p.role !== "sub").map((p) => p.name);
   const jobOf = new Map(ctx.jobs.map((j) => [j.ref, j]));
   const slot = o.now ? `now-${at.toISOString().slice(0, 16)}` : `${today}T${hour}`;
-  const result: LookResult = { called: [], emailed: [], noPhone: [], failed: [] };
+  const result: LookResult = { called: [], texted: [], emailed: [], noPhone: [], failed: [] };
   // The model picks, this makes sure: a manager is only asked about his own jobs or a job he is on himself.
-  const picks = new Map<string, { person: string; why: string; jobs: z.infer<typeof lookSchema>["calls"][number]["jobs"] }>();
+  const picks = new Map<string, { person: string; why: string; text: boolean; jobs: z.infer<typeof lookSchema>["calls"][number]["jobs"] }>();
   for (const c of message.parsed_output.calls) for (const x of c.jobs) {
     const code = c.person.trim().split(/\s/)[0], p = free.find((q) => q.code === code), j = jobOf.get(x.job.trim().split(/\s/)[0]);
     if (!p || !j) continue;
@@ -247,7 +260,10 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
     const his = !isBoss(p) || (pm ? pm === p.profileId : p === him) || j.rows.some((r) => (r.assigned_employee_ids ?? []).includes(id));
     const right = his ? p : pm ? free.find((q) => q.profileId === pm) : him && free.includes(him) ? him : undefined;
     if (!right || answered.has(`${right.key} ${j.p.id}`)) continue;
-    const mine = picks.get(right.code) ?? { person: right.code, why: right === p ? c.why : `${j.p.name.split(/[—-]/)[0].trim()} is ${right.name}'s job.`, jobs: [] };
+    const mine = picks.get(right.code) ?? { person: right.code, why: right === p ? c.why : `${j.p.name.split(/[—-]/)[0].trim()} is ${right.name}'s job.`, text: false, jobs: [] };
+    // Written as a text for this very person. If the job went to somebody else, it is a call.
+    if (!mine.jobs.length) mine.text = right === p && (c as { how?: string }).how === "text" && mayText.has(right.key);
+    else if (right !== p || (c as { how?: string }).how !== "text") mine.text = false;
     if (!mine.jobs.some((y) => y.job === x.job)) mine.jobs.push(right.phone || x.question ? x : { ...x, question: x.ask });
     picks.set(right.code, mine);
   }
@@ -260,7 +276,7 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
       for (const x of c.jobs) { const j = jobOf.get(x.job.trim().split(/\s/)[0])!; waiting.push(`${p.code} ${p.name} about ${j.ref} ${shortJobName(j.p.name)}: ${x.ask.slice(0, 400)}`); }
     }
     // He pressed the button: call him even if everything open belongs to somebody else.
-    if (o.now && him && !picks.has(him.code)) picks.set(him.code, { person: him.code, why: waiting.length ? "Nothing open on Jorge's own jobs. Has calls to offer for the others." : "Nothing is open. Asking what Jorge needs.", jobs: [] });
+    if (o.now && him && !picks.has(him.code)) picks.set(him.code, { person: him.code, why: waiting.length ? "Nothing open on Jorge's own jobs. Has calls to offer for the others." : "Nothing is open. Asking what Jorge needs.", text: false, jobs: [] });
   }
   const seen = new Set<string>(), voice = await callVoice(admin);
   for (const c of [...picks.values()]) {
@@ -290,7 +306,12 @@ export async function lookAndCall(admin: Admin, o: { now?: boolean } = {}): Prom
       }
       continue;
     }
-    const boss = isBoss(who) ? { ...canDo(ctx, everybody, who, true), waiting: [...new Set(waiting.map((l) => l.split(/\s+/)[1]))] } : null;
+    if (c.text && items.length && items.every((i) => i.question)) {
+      try { if (await askByText(admin, who, { slot: `text-${slot}`, why: c.why, workDate, items })) result.texted.push(who.name); }
+      catch (e) { result.failed.push(`${who.name}: ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`); }
+      continue;
+    }
+    const boss = isBoss(who) ? { ...canDo(ctx, everybody, who, true, await canText(admin, everybody)), waiting: [...new Set(waiting.map((l) => l.split(/\s+/)[1]))] } : null;
     const { data, error } = await admin.from("schedule_calls").insert({
       slot, person_key: who.key, person_name: who.name, role: who.role, work_date: workDate, why: c.why.slice(0, 300), items,
       can_do: boss,
