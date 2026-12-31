@@ -120,6 +120,7 @@ const MODEL_PRICING: Record<string, { input: number; output: number }> = {
   "claude-opus-5-5":               { input: 400,  output: 2000 },
   "claude-opus-4-6":               { input: 1500, output: 7500 },
   "claude-opus-4-0-20250514":      { input: 1500, output: 7500 },
+  "claude-sonnet-5-6":             { input: 200,  output: 1000 },
   "claude-sonnet-5-5":             { input: 200,  output: 1000 },
   "claude-sonnet-4-6":            { input: 300,  output: 1500 },
   "claude-sonnet-4-20250514":      { input: 300,  output: 1500 },

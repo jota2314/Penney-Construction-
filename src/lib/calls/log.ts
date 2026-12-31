@@ -1,0 +1,37 @@
+import "server-only";
+import { addDays, etDate, etStartOfDay, etTimeLabel } from "@/lib/sub-portal/et-day";
+import type { createAdminClient } from "@/lib/supabase/admin";
+import { noteLine, type CallItem, type CallNote, type CallRole, type Turn } from "./talk";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+export interface CallRow {
+  id: string; created_at: string; updated_at: string; slot: string; person_key: string; person_name: string; role: CallRole;
+  work_date: string; why: string; items: CallItem[]; brief: string;
+  status: "planned" | "calling" | "talking" | "done" | "no_answer" | "failed";
+  outcome: string | null; call_sid: string | null; notes: CallNote[]; transcript: Turn[]; detail: string | null;
+}
+
+export async function recentCalls(admin: Admin, today: string, days: number): Promise<CallRow[]> {
+  const { data, error } = await admin.from("schedule_calls").select("*")
+    .gte("created_at", etStartOfDay(addDays(today, -days)).toISOString()).order("created_at", { ascending: false }).limit(300);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as unknown as CallRow[];
+}
+
+/** What people said on the phone, as evidence for the plan: by job, and the rest. */
+export function callEvidence(rows: CallRow[]): { byProject: Map<string, string[]>; other: string[] } {
+  const byProject = new Map<string, string[]>(), other: string[] = [];
+  const add = (id: string | null, line: string) => (id ? void byProject.set(id, [...(byProject.get(id) ?? []), line]) : void other.push(line));
+  for (const r of [...rows].reverse()) {
+    const when = `${etDate(r.created_at)} ${etTimeLabel(r.created_at)}`;
+    const who = r.role === "sub" ? r.person_name : `${r.person_name} (Penney)`;
+    for (const n of r.notes ?? []) add(n.projectId, noteLine(n, who, when));
+    // A call that broke off may have said more than got written down.
+    if ((r.outcome === "hung_up" || r.outcome === "failed") && r.transcript?.some((t) => t.by === "person")) {
+      const said = r.transcript.map((t) => `${t.by === "agent" ? "Agent" : r.person_name}: ${t.text}`).join(" / ").slice(-1200);
+      add(r.items.length === 1 ? r.items[0].projectId : null, `- ${when} phone call with ${who} broke off before the plan was read back: ${said}`);
+    }
+  }
+  return { byProject, other };
+}

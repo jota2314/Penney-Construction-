@@ -1,0 +1,129 @@
+import { addNote, CALL_911, checkNote, someoneHurt, type CallItem, type CallNote, type Outcome, type Turn } from "./talk";
+
+/**
+ * One live conversation: words in from the phone, Claude's words out as they
+ * are written. Knows nothing about Twilio's address, the database or keys.
+ */
+export type Block = { type: string; text?: string; id?: string; name?: string; input?: unknown };
+export type Message = { role: "user" | "assistant"; content: string | Block[] | Record<string, unknown>[] };
+export type Model = (messages: Message[], onText: (t: string) => void, signal: AbortSignal) => Promise<Block[]>;
+export interface Socket { send(data: string): void; close(code?: number): void }
+export interface LineResult { outcome: Outcome | "hung_up" | "failed"; notes: CallNote[]; turns: Turn[]; trouble: string[]; waits: number[] }
+
+const PER_CHAR = 68, SILENCE = 9_000;
+
+export function startLine(o: {
+  ws: Socket; items: CallItem[]; hello: string; model: Model; maxMs?: number;
+  save?: (r: { notes: CallNote[]; turns: Turn[] }) => void; silence?: number; perChar?: number;
+}) {
+  const { ws, items, model } = o, perChar = o.perChar ?? PER_CHAR, silence = o.silence ?? SILENCE;
+  const messages: Message[] = [{ role: "user", content: "(They picked up. You already said the opening line below.)" }];
+  const turns: Turn[] = [], trouble: string[] = [], waits: number[] = [];
+  let notes: CallNote[] = [], outcome: LineResult["outcome"] | null = null, closed = false, ending = false;
+  let results: Record<string, unknown>[] = [], cutOff = "";
+  const pending: string[] = [];
+  let running: AbortController | null = null, speakingUntil = 0, quiet = 0, timer: ReturnType<typeof setTimeout> | undefined;
+  const startedAt = Date.now();
+  let done!: (r: LineResult) => void;
+  const finished = new Promise<LineResult>((r) => (done = r));
+
+  const out = (m: object) => { if (!closed) ws.send(JSON.stringify(m)); };
+  const played = (t: string) => { speakingUntil = Math.max(speakingUntil, Date.now()) + t.length * perChar; };
+  const finish = () => { if (closed) return; closed = true; clearTimeout(timer); clearTimeout(cap); running?.abort(); done({ outcome: outcome ?? "hung_up", notes, turns, trouble, waits }); };
+  const hangUp = (why: LineResult["outcome"]) => {
+    if (ending) return;
+    ending = true; outcome = why; clearTimeout(timer);
+    // Let the goodbye finish playing first.
+    setTimeout(() => { out({ type: "end" }); setTimeout(finish, 1500 * Math.min(1, perChar)); }, Math.max(0, speakingUntil - Date.now()) + 400 * Math.min(1, perChar));
+  };
+  const say = (t: string, interruptible = true) => { out({ type: "text", token: t, last: true, interruptible }); played(t); turns.push({ by: "agent", text: t }); };
+  /** Twilio never reports silence, so it is timed here. */
+  const listen = () => {
+    clearTimeout(timer);
+    if (ending || closed) return;
+    timer = setTimeout(() => {
+      if (++quiet >= 3) { say("I can't hear you, so I'll let you go. Bye."); return hangUp(notes.length ? "partly" : "failed"); }
+      say(quiet === 1 ? "Hey, you still there?" : "Hello? Can you hear me?"); listen();
+    }, Math.max(0, speakingUntil - Date.now()) + silence);
+  };
+
+  async function reply() {
+    while (!closed && !ending) {
+      const heard = pending.splice(0).join(" ");
+      const minutes = Date.now() - startedAt > (o.maxMs ?? 280_000) - 60_000 ? "(Under a minute left on this call. Settle what you can and say goodbye.) " : "";
+      const text = [cutOff && `(They cut in. All they heard of your last words was: "${cutOff}")`, minutes, heard].filter(Boolean).join(" ").trim();
+      cutOff = "";
+      if (results.length || text) messages.push({ role: "user", content: [...results, ...(text ? [{ type: "text", text }] : [])] });
+      results = [];
+      const heardAt = Date.now(), control = new AbortController();
+      running = control;
+      let spoken = "", blocks: Block[] | null = null;
+      const onText = (t: string) => {
+        if (control.signal.aborted || closed || !t) return;
+        if (!spoken && heard) waits.push(Date.now() - heardAt);
+        spoken += t; played(t); out({ type: "text", token: t, last: false, interruptible: true });
+      };
+      for (let tries = 0; tries < 2 && !blocks; tries++) {
+        try { blocks = await model(messages, onText, control.signal); }
+        catch (e) {
+          if (control.signal.aborted || closed) break;
+          trouble.push(e instanceof Error ? e.message.slice(0, 160) : "unknown");
+          if (spoken) break;
+        }
+      }
+      running = null;
+      if (closed) return;
+      if (spoken) { out({ type: "text", token: "", last: true }); turns.push({ by: "agent", text: spoken.trim() }); }
+      if (!blocks) {
+        messages.push({ role: "assistant", content: spoken.trim() || "(cut off)" });
+        if (control.signal.aborted) { if (pending.length) continue; return listen(); }
+        // Honest, and true: the next hourly look tries again.
+        if (!spoken) { say("Sorry, I'm having trouble on my end. I'll try you again in a bit. Bye."); }
+        return hangUp("failed");
+      }
+      messages.push({ role: "assistant", content: blocks.length ? blocks : "(nothing)" });
+      let end: Outcome | null = null, refused = false;
+      for (const b of blocks) {
+        if (b.type !== "tool_use") continue;
+        let answer = "Saved.";
+        if (b.name === "write_down") {
+          const r = checkNote(b.input, items, turns);
+          if ("error" in r) { answer = r.error; refused = true; } else {
+            notes = addNote(notes, r.note);
+            if (!r.note.words) answer = "Saved, but words was not something they said, so it does not count as a firm yes or no. Use their exact words.";
+          }
+        } else if (b.name === "end_call") { end = ((b.input as { outcome?: Outcome })?.outcome) ?? "partly"; answer = "Hanging up."; }
+        results.push({ type: "tool_result", tool_use_id: b.id, content: answer });
+      }
+      o.save?.({ notes, turns });
+      if (end) return hangUp(end);
+      if (pending.length) continue;
+      // It only wrote something down: go round again so it speaks.
+      if (!spoken && results.length) { if (refused && trouble.push("note refused") > 6) return hangUp("failed"); continue; }
+      return listen();
+    }
+  }
+
+  const cap = setTimeout(() => { if (!ending) { say("I've got to run. I'll go with what we have. Thanks, bye."); hangUp(notes.length ? "partly" : "failed"); } }, o.maxMs ?? 280_000);
+  say(o.hello, false);
+  messages.push({ role: "assistant", content: o.hello });
+  listen();
+
+  let busy = false;
+  const go = async () => { if (busy) return; busy = true; try { await reply(); } catch (e) { trouble.push(e instanceof Error ? e.message.slice(0, 160) : "unknown"); hangUp("failed"); } finally { busy = false; } if (pending.length && !ending && !closed) void go(); };
+  return {
+    finished,
+    close: finish,
+    /** They cut in while the agent was talking. */
+    interrupted(heardUntil: string) { speakingUntil = Date.now(); cutOff = heardUntil.slice(-200); running?.abort(); },
+    heard(said: string) {
+      const t = said.trim().slice(0, 1500);
+      if (!t || ending || closed) return;
+      quiet = 0; clearTimeout(timer); turns.push({ by: "person", text: t });
+      if (someoneHurt(t)) { running?.abort(); say(CALL_911, false); return hangUp("emergency"); }
+      pending.push(t); running?.abort(); void go();
+    },
+    /** They are talking right now. */
+    talking() { if (!ending && !busy) listen(); },
+  };
+}

@@ -10,6 +10,7 @@ import { addDays, coversDay, etDate, etStartOfDay, etTimeLabel, weekdayOf } from
 import { shortJobName } from "@/lib/subs/sub-digest";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
+import { callEvidence, recentCalls } from "@/lib/calls/log";
 import { loadPlanEmails } from "./emails";
 import { personKey, tidy, withoutMoney, WHY_MAX, WORK_MAX, type PlanPerson, type Proposal } from "./plan";
 
@@ -57,8 +58,14 @@ async function load(admin: Admin, today: string, workDate: string) {
   const failed = projects.error ?? employees.error ?? profiles.error ?? subs.error ?? phases.error ?? logs.error;
   if (failed) throw new Error(failed.message);
   const active = (projects.data ?? []).filter((p) => !isInternalJob(p));
+  // The plan still goes out if the call log can't be read.
+  const calls = await recentCalls(admin, today, 10).then(callEvidence).catch((e) => {
+    console.error("[tomorrow] call log failed", e instanceof Error ? e.message.slice(0, 200) : "unknown");
+    return callEvidence([]);
+  });
   return {
     projects: active,
+    calls,
     emails: await loadPlanEmails(admin, today, active.map((p) => p.id as string)),
     employees: employees.data ?? [],
     profiles: profiles.data ?? [],
@@ -86,6 +93,7 @@ For every job you get what the schedule board says, the week plan notes, the las
 
 How to decide:
 - The newest word wins, whether it is a report, an email or a board note. A plan told to a client or stated by the sub himself for that day is firm.
+- A phone call line is what that person told our scheduling agent on the phone. It counts like an email from them: a plain yes for the day is firm, "not sure" is not, and "needs first" has to be met before the day is settled.
 - Emails move days. "Couldn't make it today, there tomorrow" and "inspection is middle of next week" both change the board.
 - Work in progress with no sign it finished continues with the same crew. Finished work does not.
 - Every crew member with a job to go to gets one, and only one. If two jobs want the same person, pick the better supported one. Do not send somebody to a job nothing connects them to.
@@ -109,9 +117,8 @@ function fromBoard(rows: PhaseRow[], before: PlanPerson[]): Proposal {
   return { status: "work", work: tidy(row.name, WORK_MAX), people: before, why: "From the Job Board." };
 }
 
-export async function buildProposals(
-  admin: Admin, { today, workDate, log }: { today: string; workDate: string; log: boolean },
-): Promise<{ jobs: JobProposal[]; usedAi: boolean; nameOf: (kind: PlanPerson["kind"], id: string) => string | null }> {
+/** Everything known tonight, written out with short codes for the jobs and people. The hourly calling look reads the same thing. */
+export async function planContext(admin: Admin, { today, workDate }: { today: string; workDate: string }) {
   const data = await load(admin, today, workDate);
   const field = data.employees.filter((e) => FIELD_TITLE.test(e.title ?? "") && !/test/i.test(e.title ?? ""));
   const employeeById = new Map(data.employees.map((e) => [e.id as string, e]));
@@ -190,6 +197,7 @@ export async function buildProposals(
       `Board:\n${board.join("\n") || "- nothing"}`,
       `Field:\n${reports.join("\n") || "- no reports or clock-ins"}`,
       `Emails:\n${j.emails.join("\n") || "- none tied to this job"}`,
+      ...(data.calls.byProject.has(j.p.id as string) ? [`Phone calls:\n${data.calls.byProject.get(j.p.id as string)!.join("\n")}`] : []),
     ].join("\n");
   };
 
@@ -203,7 +211,15 @@ export async function buildProposals(
     `Subs:\n${subList.join("\n")}`,
     ...described,
     `## Emails tied to no job\n${data.emails.other.join("\n") || "- none"}`,
+    ...(data.calls.other.length ? [`## Phone calls tied to no job\n${data.calls.other.join("\n")}`] : []),
   ].join("\n\n");
+  return { jobs, codes, person, prompt };
+}
+
+export async function buildProposals(
+  admin: Admin, { today, workDate, log }: { today: string; workDate: string; log: boolean },
+): Promise<{ jobs: JobProposal[]; usedAi: boolean; nameOf: (kind: PlanPerson["kind"], id: string) => string | null }> {
+  const { jobs, codes, person, prompt } = await planContext(admin, { today, workDate });
 
   const answers = jobs.length ? await ask(prompt, admin, log) : null;
   const byRef = new Map((answers ?? []).map((a) => [a.job.trim().split(/\s/)[0], a]));

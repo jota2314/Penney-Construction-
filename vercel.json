@@ -47,6 +47,10 @@
     {
       "path": "/api/cron/tomorrow-schedule",
       "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/schedule-calls",
+      "schedule": "5 * * * *"
     }
   ]
 }

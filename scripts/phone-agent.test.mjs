@@ -1,0 +1,83 @@
+// The live conversation with a pretend phone and a pretend Claude. No network. node --test scripts/phone-agent.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadCalls } from "./phone-agent-load.mjs";
+const { startLine, checkNote, someoneHurt, noteLine, opening } = loadCalls();
+const ITEMS = [{ code: "J1", projectId: "p1", job: "Alder Street", ask: "Is rough electrical on Monday", options: "Tuesday" }];
+const DAY = "2027-01-04";
+const note = (o = {}) => ({ type: "tool_use", id: `t${Math.random()}`, name: "write_down", input: { job: "J1", day: DAY, coming: "yes", time: "07:00", crew: 2, work: "rough electrical", needs: "", words: "we'll be there at seven", ...o } });
+const end = (outcome = "settled") => ({ type: "tool_use", id: `e${Math.random()}`, name: "end_call", input: { outcome } });
+const text = (t) => ({ type: "text", text: t });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function call(script, o = {}) {
+  const sent = [], asked = [];
+  const model = async (messages, onText, signal) => {
+    asked.push(structuredClone(messages));
+    const next = script.shift();
+    if (typeof next === "function") return next(onText, signal);
+    for (const b of next) if (b.type === "text") onText(b.text);
+    return next;
+  };
+  const line = startLine({ ws: { send: (d) => sent.push(JSON.parse(d)), close() {} }, items: ITEMS, hello: "Hey Vic.", model, perChar: 0, silence: 100_000, ...o });
+  return { line, sent, asked, said: () => sent.filter((m) => m.type === "text").map((m) => m.token).join("|") };
+}
+
+test("a yes is written down, said back and the call ends", async () => {
+  const c = call([[text("Great, seven it is."), note()], [text("Thanks, bye."), end()]]);
+  c.line.heard("Yeah we'll be there at seven, two of us"); await wait(5);
+  c.line.heard("Yep");
+  const r = await c.line.finished;
+  assert.equal(r.outcome, "settled"); assert.equal(r.notes.length, 1); assert.equal(r.notes[0].coming, "yes"); assert.equal(r.notes[0].words, "we'll be there at seven");
+  assert.ok(c.sent.some((m) => m.type === "end"));
+  // The tool result rides along with the next thing said, and turns take turns.
+  const last = c.asked[1]; assert.deepEqual(last.map((m) => m.role), ["user", "assistant", "user", "assistant", "user"]);
+  assert.equal(last[4].content[0].type, "tool_result"); assert.equal(last[4].content[1].text, "Yep");
+});
+test("a yes nobody said is only a maybe", () => {
+  const r = checkNote(note().input, ITEMS, [{ by: "person", text: "I don't know yet" }]);
+  assert.equal(r.note.coming, "maybe"); assert.equal(r.note.words, "");
+});
+test("an unknown job or day is refused", () => {
+  assert.ok("error" in checkNote(note({ job: "J9" }).input, ITEMS, [])); assert.ok("error" in checkNote(note({ day: "Monday" }).input, ITEMS, []));
+});
+test("writing without speaking goes round again so it never sits silent", async () => {
+  const c = call([[note()], [text("Got it. Bye."), end()]]);
+  c.line.heard("we'll be there at seven");
+  assert.equal((await c.line.finished).outcome, "settled"); assert.match(c.said(), /Got it/);
+});
+test("cutting in stops the old reply and nothing said is lost", async () => {
+  const c = call([(onText, signal) => new Promise((_, no) => { onText("So on Monday "); signal.addEventListener("abort", () => no(new Error("aborted"))); }), [text("Tuesday works. Bye."), end()]]);
+  c.line.heard("Hi"); await wait(5);
+  c.line.interrupted("So on"); c.line.heard("Tuesday is better");
+  const r = await c.line.finished;
+  assert.equal(r.trouble.length, 0);
+  const last = c.asked[1].at(-1).content[0].text; assert.match(last, /cut in.*So on/); assert.match(last, /Tuesday is better/);
+});
+test("one Claude failure is retried, two end the call honestly", async () => {
+  const bad = async () => { throw new Error("401"); };
+  const a = call([bad, [text("Hi there. Bye."), end()]]); a.line.heard("Hi"); assert.equal((await a.line.finished).outcome, "settled");
+  const b = call([bad, bad]); b.line.heard("Hi"); const r = await b.line.finished;
+  assert.equal(r.outcome, "failed"); assert.deepEqual(r.trouble, ["401", "401"]); assert.match(b.said(), /trouble on my end/); assert.doesNotMatch(b.said(), /office/i);
+});
+test("somebody hurt gets 911 without waiting for Claude", async () => {
+  for (const s of ["Ned fell off the roof", "He's hurt bad", "se cayó del andamio, está sangrando", "ele se machucou"]) assert.ok(someoneHurt(s), s);
+  for (const s of ["that won't hurt", "it fell off the schedule", "it doesn't hurt to ask"]) assert.ok(!someoneHurt(s), s);
+  const c = call([]); c.line.heard("Ned fell off the roof"); assert.equal((await c.line.finished).outcome, "emergency"); assert.match(c.said(), /911/); assert.equal(c.asked.length, 0);
+});
+test("silence is checked on, then let go", async () => {
+  const c = call([], { silence: 5 }); assert.equal((await c.line.finished).outcome, "failed"); assert.match(c.said(), /still there/);
+});
+test("hanging up keeps what was written down", async () => {
+  const c = call([[text("Seven, good."), note()]]); c.line.heard("we'll be there at seven"); await wait(5); c.line.close();
+  const r = await c.line.finished; assert.equal(r.outcome, "hung_up"); assert.equal(r.notes.length, 1);
+});
+test("the time cap says goodbye", async () => {
+  const c = call([], { maxMs: 20 }); await c.line.finished; assert.match(c.said(), /got to run/);
+});
+test("every opening says it is an AI and that the call is transcribed", () => {
+  assert.match(opening("Vic", DAY, null), /AI/); assert.match(opening("Vic", DAY, null), /transcribed/); assert.match(opening("Vic", DAY, null), /Monday/);
+});
+test("the evidence line keeps doubt and needs", () => {
+  const l = noteLine({ projectId: "p1", job: "A", day: DAY, coming: "maybe", time: "", crew: null, work: "", needs: "panel by Friday", words: "if the panel shows" }, "Vic", "2026-12-31 2:10 PM");
+  assert.match(l, /not sure/); assert.match(l, /panel by Friday/); assert.match(l, /if the panel shows/);
+});
