@@ -1,11 +1,12 @@
 "use client";
 
-import { CalendarPlus, Camera, ListChecks, ListPlus, Loader2, Megaphone, Plus, ReceiptText, Truck, type LucideIcon } from "lucide-react";
+import { Bot, CalendarPlus, Camera, ListChecks, ListPlus, Loader2, Megaphone, Plus, ReceiptText, Truck, type LucideIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PCC_TOKENS } from "@/components/field-feed/tokens";
+import { hideRobot, useRobotHidden } from "@/components/robot/robot-spot";
 import type { ScheduleProjectOption } from "@/components/schedule/project-picker";
 import { BottomSheet, BottomSheetBody, BottomSheetContent, BottomSheetDescription, BottomSheetHeader, BottomSheetTitle } from "@/components/ui/bottom-sheet";
 import type { ClockInJob } from "@/lib/actions/daily-logs";
@@ -22,7 +23,7 @@ const ScheduleQuickAddSheet = dynamic(() => import("@/components/schedule/schedu
 
 const OPEN = "open-quick-add";
 type Form = "log" | "bill" | "punch" | "schedule" | "post";
-type Row = { icon: LucideIcon; title: string; help: string; form?: Form; url?: string };
+type Row = { icon: LucideIcon; title: string; help: string; form?: Form; url?: string; act?: () => void };
 
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 
@@ -52,9 +53,10 @@ export function QuickAddButton({ wide = false }: { wide?: boolean }) {
  * What the + button opens: the forms the team already has, one tap away from any screen. On a job's page the
  * daily log, punch list, schedule and order start on that job. Rendered once, in the app layout.
  */
-export function QuickAdd({ viewer, authorName }: { viewer: AccessViewer; authorName?: string }) {
+export function QuickAdd({ viewer, authorName, robot = false }: { viewer: AccessViewer; authorName?: string; /** They have the robot, so it can be brought back from here. */ robot?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
+  const robotHidden = useRobotHidden();
   const jobId = pathname.match(/^\/projects\/([0-9a-f-]{36})/)?.[1];
   const [menu, setMenu] = useState<{ left?: number; top?: number } | null>(null);
   const [form, setForm] = useState<Form | null>(null);
@@ -113,6 +115,7 @@ export function QuickAdd({ viewer, authorName }: { viewer: AccessViewer; authorN
     ...(canAccessPath(viewer, "/board") ? [{ icon: CalendarPlus, title: "Add to schedule", help: "Put work on a job's dates", form: "schedule" as const }] : []),
     { icon: ListPlus, title: "To-do", help: "Something to remember", url: "/command-center/todos?new=1" },
     { icon: Megaphone, title: "Company update", help: "Tell the whole team", form: "post" },
+    ...(robot && robotHidden ? [{ icon: Bot, title: "Show the robot", help: "Put it back on the screen", act: () => { hideRobot(false); close(); } }] : []),
   ];
   const look = "flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-muted active:bg-muted disabled:opacity-60";
 
@@ -127,7 +130,7 @@ export function QuickAdd({ viewer, authorName }: { viewer: AccessViewer; authorN
           >
             <p className="px-3 pb-1 pt-2 text-base font-semibold">Add something</p>
             {error && <p role="alert" className="mx-3 my-1 text-sm text-destructive">{error}</p>}
-            {rows.map(({ icon: Icon, title, help, form: f, url }) => {
+            {rows.map(({ icon: Icon, title, help, form: f, url, act }) => {
               const inside = (
                 <>
                   <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">{f && loading === f ? <Loader2 className="h-5 w-5 animate-spin" /> : <Icon className="h-5 w-5" />}</span>
@@ -136,7 +139,7 @@ export function QuickAdd({ viewer, authorName }: { viewer: AccessViewer; authorN
               );
               return url
                 ? <Link key={title} href={url} onClick={close} className={look}>{inside}</Link>
-                : <button key={title} type="button" disabled={loading !== null} onClick={() => void start(f!)} className={look}>{inside}</button>;
+                : <button key={title} type="button" disabled={loading !== null} onClick={act ?? (() => void start(f!))} className={look}>{inside}</button>;
             })}
           </div>
         </div>

@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Hand, Keyboard, Loader2, Mic, Paperclip, Send, Vo
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PenneyBot } from "./penney-bot";
+import { RobotButton } from "./robot-button";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-inset";
 import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
 import { useSpokenReply } from "@/hooks/use-spoken-reply";
@@ -217,14 +218,7 @@ export function Robot({ besideChat = false }: { besideChat?: boolean }) {
     finally { setAdding(false); if (pick.current) pick.current.value = ""; }
   }
 
-  if (mode === "off") return typing ? null : (
-    <button {...OURS} type="button" aria-label={`Talk to the ${NAME}`} title={NAME} onClick={() => window.dispatchEvent(new CustomEvent("open-ai-chat"))}
-      className={cn("fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-3 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[#434343] text-white shadow-lg ring-2 ring-[#FF6200] transition-transform hover:scale-105 active:scale-95 md:bottom-6 md:right-6 md:h-16 md:w-16", besideChat && "lg:hidden")}>
-      <PenneyBot className="h-full w-full" />
-      {busy && <span aria-hidden className="absolute -inset-1.5 animate-spin rounded-full border-[3px] border-transparent border-t-[#FF6200]" />}
-      {talk.waiting && <span className="absolute -right-0.5 -top-0.5 h-4 w-4 rounded-full bg-destructive ring-2 ring-background"><span className="sr-only">Waiting for your yes</span></span>}
-    </button>
-  );
+  if (mode === "off") return typing ? null : <RobotButton name={NAME} busy={busy} waiting={!!talk.waiting} className={besideChat ? "lg:hidden" : undefined} />;
 
   if (mode === "listen") return (
     <div {...OURS}>
