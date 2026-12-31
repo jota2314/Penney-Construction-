@@ -13,6 +13,9 @@ import {
 
 const APP_URL = "https://www.penneyconstruction.build";
 
+/** Ryan is copied on every PM assignment (Jorge, 12/31/2026). */
+const ALWAYS_CC = "rpenney@penneyconstructioninc.com";
+
 /** How many upcoming schedule steps the email lists. */
 const UPCOMING_STEPS = 8;
 
@@ -125,7 +128,7 @@ export type PmAssignmentNotifyResult = {
   /** Why nothing was sent (no email on file, no Gmail token, …). */
   error?: string;
   /** Dry run only: exactly what would have gone out. */
-  preview?: { to: string; subject: string; body: string; attached: string[] };
+  preview?: { to: string; cc?: string; subject: string; body: string; attached: string[] };
 };
 
 /** Format a plain YYYY-MM-DD date column without timezone drift. */
@@ -327,11 +330,14 @@ export async function notifyProjectManagerAssigned(opts: {
       return out.join("\n");
     };
 
+    // No copy when Ryan is the PM: that is the same inbox.
+    const cc = pm.email.trim().toLowerCase() === ALWAYS_CC ? undefined : ALWAYS_CC;
+
     const subject = `New job assigned to you: ${project.name}`;
     const attachedNames = attachments.map((a) => a.filename);
 
     if (opts.dryRun) {
-      result.preview = { to: pm.email, subject, body: buildBody(attachedNames, leftOut), attached: attachedNames };
+      result.preview = { to: pm.email, cc, subject, body: buildBody(attachedNames, leftOut), attached: attachedNames };
       return result;
     }
 
@@ -364,13 +370,14 @@ export async function notifyProjectManagerAssigned(opts: {
     }
 
     const to = testMode ? TEST_MODE_RECIPIENT_EMAILS[0] : pm.email;
+    const sentCc = testMode ? undefined : cc;
     const sentSubject = testMode ? testModeSubject(`${subject} (for ${pm.email})`) : subject;
 
     let sentWithFiles = false;
     if (attachments.length) {
       try {
         await sendLargeEmailWithAccessToken(
-          { to, subject: sentSubject, body: buildBody(attachedNames, leftOut), attachments },
+          { to, cc: sentCc, subject: sentSubject, body: buildBody(attachedNames, leftOut), attachments },
           accessToken,
         );
         sentWithFiles = true;
@@ -385,7 +392,7 @@ export async function notifyProjectManagerAssigned(opts: {
     }
     if (!sentWithFiles) {
       await sendEmailWithAccessToken(
-        { to, subject: sentSubject, body: buildBody([], [...attachedNames, ...leftOut]) },
+        { to, cc: sentCc, subject: sentSubject, body: buildBody([], [...attachedNames, ...leftOut]) },
         accessToken,
       );
     }
