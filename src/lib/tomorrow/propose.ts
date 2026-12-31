@@ -217,11 +217,11 @@ export async function planContext(admin: Admin, { today, workDate }: { today: st
 }
 
 export async function buildProposals(
-  admin: Admin, { today, workDate, log }: { today: string; workDate: string; log: boolean },
+  admin: Admin, { today, workDate, test }: { today: string; workDate: string; test?: boolean },
 ): Promise<{ jobs: JobProposal[]; usedAi: boolean; nameOf: (kind: PlanPerson["kind"], id: string) => string | null }> {
   const { jobs, codes, person, prompt } = await planContext(admin, { today, workDate });
 
-  const answers = jobs.length ? await ask(prompt, admin, log) : null;
+  const answers = jobs.length ? await ask(prompt, admin, test) : null;
   const byRef = new Map((answers ?? []).map((a) => [a.job.trim().split(/\s/)[0], a]));
   const taken = new Set<string>();
   return {
@@ -254,7 +254,7 @@ export async function buildProposals(
 }
 
 /** One call for every job at once, so nobody is planned in two places. Null when it fails twice. */
-async function ask(prompt: string, admin: Admin, log: boolean) {
+async function ask(prompt: string, admin: Admin, test?: boolean) {
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const client = await getAnthropicClient(admin);
@@ -267,12 +267,10 @@ async function ask(prompt: string, admin: Admin, log: boolean) {
         system: SYSTEM,
         messages: [{ role: "user", content: prompt }],
       });
-      if (log) {
-        await logAiUsage({
-          endpoint: "tomorrow-schedule", model: message.model, supabase: admin,
-          inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens,
-        });
-      }
+      await logAiUsage({
+        endpoint: "tomorrow-schedule", model: message.model, supabase: admin, test,
+        inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens,
+      });
       if (message.stop_reason === "end_turn" && message.parsed_output) return message.parsed_output.jobs;
       console.error("[tomorrow] AI plan unusable", { attempt, stop: message.stop_reason });
     } catch (error) {

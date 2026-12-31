@@ -118,7 +118,7 @@ async function scheduleSheet(admin: Admin, workDate: string) {
  * answered by hand is theirs and stays as they left it.
  */
 async function plan(admin: Admin, today: string, workDate: string, mode: TomorrowMode, only?: Set<string>) {
-  const made = await buildProposals(admin, { today, workDate, log: true }), { usedAi, nameOf } = made;
+  const made = await buildProposals(admin, { today, workDate }), { usedAi, nameOf } = made;
   // The board alone is not a plan worth showing a client. The next tick tries again.
   if (!usedAi) throw new Error("The AI plan did not come back");
   // During the day: the jobs somebody just called about, and the ones he already put on the board for that day, so nobody is in two places.
@@ -225,6 +225,6 @@ async function sayItFailed(admin: Admin, workDate: string) {
 /** The whole evening on paper: every job's plan. Writes nothing, sends nothing. */
 export async function previewTomorrow(admin: Admin, today: string) {
   const workDate = workDateAfter(today);
-  const { jobs, usedAi } = await buildProposals(admin, { today, workDate, log: false });
+  const { jobs, usedAi } = await buildProposals(admin, { today, workDate, test: true });
   return { today, workDate, usedAi, jobs };
 }

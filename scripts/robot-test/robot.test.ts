@@ -49,7 +49,7 @@ async function talk(ask: RobotAsk, turns: Turn[]) {
     const t = turns[n++] ?? { text: "Done." };
     return { on() {}, finalMessage: async () => ({ stop_reason: t.stop ?? (t.use ? "tool_use" : "end_turn"), usage: { input_tokens: 1, output_tokens: 1 }, content: [...(t.text ? [{ type: "text", text: t.text }] : []), ...(t.use ?? []).map(([name, input], i) => ({ type: "tool_use", id: `u${n}${i}`, name, input }))] }) };
   } } } as never;
-  await robot(ask, (e) => events.push(e), { client, connector: { url, token: "t" }, db, app: {} as never, who: { id: "me", name: "Me", role: "owner" }, usage: async () => {} });
+  await robot(ask, (e) => events.push(e), { client, connector: { url, token: "t" }, db, app: {} as never, who: { id: "me", name: "Me", role: "owner" } });
   const cards = events.flatMap((e) => (e.type === "ask" ? e.cards : []));
   const history = [...ask.messages, ...events.flatMap((e) => (e.type === "push" ? e.messages : []))];
   const ready = events.flatMap((e) => (e.type === "ask" ? e.ready : []));

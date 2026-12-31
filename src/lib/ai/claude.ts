@@ -151,6 +151,10 @@ export function calcCostCents(
  *
  * Pass `supabase` (an admin client) from crons and webhooks: the default
  * cookie client has no signed-in user there, so RLS silently drops the insert.
+ *
+ * Test runs cost real money too, so they are logged as well (Jorge, 12/31),
+ * with "test:" in front of the endpoint. Anything not running on the live app
+ * counts as a test; pass `test: true` for a dry run on the live app.
  */
 export async function logAiUsage(opts: {
   userId?: string;
@@ -162,6 +166,7 @@ export async function logAiUsage(opts: {
   cacheReadTokens?: number;
   context?: string;
   supabase?: SupabaseClient;
+  test?: boolean;
 }): Promise<void> {
   try {
     const costCents = calcCostCents(opts.model, opts.inputTokens, opts.outputTokens, {
@@ -169,17 +174,23 @@ export async function logAiUsage(opts: {
       readTokens: opts.cacheReadTokens,
     });
     const supabase = opts.supabase ?? (await createClient());
-    await supabase.from("ai_usage_logs").insert({
+    const test = opts.test || process.env.NODE_ENV !== "production" || (!!process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production");
+    const row = {
       user_id: opts.userId || null,
-      endpoint: opts.endpoint,
+      endpoint: test ? `test:${opts.endpoint}` : opts.endpoint,
       model: opts.model,
       input_tokens: opts.inputTokens,
       output_tokens: opts.outputTokens,
       cost_cents: Math.round(costCents * 100), // store as integer cents
       context: opts.context || null,
-    });
-  } catch {
+    };
+    let { error } = await supabase.from("ai_usage_logs").insert(row);
+    // A made-up test user is not in the users table (23503). The cost still counts.
+    if (error?.code === "23503") ({ error } = await supabase.from("ai_usage_logs").insert({ ...row, user_id: null }));
+    if (error) console.warn("[ai usage] not logged", opts.endpoint, error.message);
+  } catch (e) {
     // Non-critical — don't block the response
+    console.warn("[ai usage] not logged", opts.endpoint, e instanceof Error ? e.message : "unknown");
   }
 }
 

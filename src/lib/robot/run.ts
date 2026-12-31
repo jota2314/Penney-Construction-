@@ -19,7 +19,7 @@ type Use = Anthropic.ToolUseBlockParam;
 
 export type Deps = {
   client: Pick<Anthropic, "messages">; connector: Connector; db: SupabaseClient; app: App; who: { id: string; name: string; role: string; email?: string };
-  signal?: AbortSignal; usage?: typeof logAiUsage;
+  signal?: AbortSignal;
 };
 
 const uses = (m?: Anthropic.MessageParam) => m?.role === "assistant" && Array.isArray(m.content) ? m.content.filter((b): b is Use => b.type === "tool_use") : [];
@@ -126,7 +126,7 @@ export async function robot(ask: RobotAsk, emit: (e: RobotEvent) => void, d: Dep
       }, { signal });
       stream.on("text", (t) => emit({ type: "text", text: t }));
       const m = await stream.finalMessage();
-      void (d.usage ?? logAiUsage)({ userId: d.who.id, endpoint: "robot", model: CLAUDE_OPUS_5_6, inputTokens: m.usage.input_tokens, outputTokens: m.usage.output_tokens, cacheWriteTokens: m.usage.cache_creation_input_tokens ?? 0, cacheReadTokens: m.usage.cache_read_input_tokens ?? 0, supabase: db });
+      void logAiUsage({ userId: d.who.id, endpoint: "robot", model: CLAUDE_OPUS_5_6, inputTokens: m.usage.input_tokens, outputTokens: m.usage.output_tokens, cacheWriteTokens: m.usage.cache_creation_input_tokens ?? 0, cacheReadTokens: m.usage.cache_read_input_tokens ?? 0, supabase: db });
       if (m.stop_reason === "refusal") return emit({ type: "error", text: "I can't do that one. Try saying it another way." });
       const wants = m.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
       // Cut off partway: what it asked for may be half written, so none of it runs.
