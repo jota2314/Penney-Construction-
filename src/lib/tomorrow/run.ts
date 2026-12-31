@@ -1,4 +1,5 @@
 import "server-only";
+import { projectColor } from "@/lib/board/crew-colors";
 import { holidaysBetween } from "@/lib/board/holidays";
 import { sendEmailWithAccessToken } from "@/lib/google/gmail";
 import { getServerGmailAccessToken } from "@/lib/notifications/tagged-mentions";
@@ -12,6 +13,7 @@ import {
   type CheckinStatus, type FinalPlan, type JobLine, type PlanPerson, type Proposal, type Step,
 } from "./plan";
 import { buildProposals } from "./propose";
+import { schedulePdf } from "./schedule-pdf";
 
 type Admin = ReturnType<typeof createAdminClient>;
 export type TomorrowMode = "off" | "jorge" | "team";
@@ -52,10 +54,10 @@ export interface CheckinRow {
   answered_by: string | null;
   board_phase_id: string | null;
   board_phase_ids: string[];
-  projects: { name: string; assigned_pm: string | null } | null;
+  projects: { name: string; assigned_pm: string | null; address: string | null; city: string | null } | null;
 }
 export const CHECKIN_COLUMNS =
-  "id, project_id, work_date, pm_profile_id, proposal, before_people, status, final_plan, answered_at, answered_by, board_phase_id, board_phase_ids, projects(name, assigned_pm)";
+  "id, project_id, work_date, pm_profile_id, proposal, before_people, status, final_plan, answered_at, answered_by, board_phase_id, board_phase_ids, projects(name, assigned_pm, address, city)";
 
 export async function loadCheckins(admin: Admin, workDate: string): Promise<CheckinRow[]> {
   const { data, error } = await admin.from("schedule_checkins").select(CHECKIN_COLUMNS).eq("work_date", workDate);
@@ -78,19 +80,37 @@ async function people(admin: Admin): Promise<{ byId: Map<string, Person>; jorge:
 /** Local runs share the live database, so only production ever sends. */
 const canSend = () => process.env.NODE_ENV === "production";
 
-async function sendEmail(admin: Admin, senderId: string, to: string[], mail: { subject: string; body: string }) {
+async function sendEmail(admin: Admin, senderId: string, to: string[], mail: { subject: string; body: string }, workDate?: string) {
   if (!canSend()) return false;
   const token = await getServerGmailAccessToken(admin, senderId);
   if (!token) throw new Error("No connected Gmail account");
   const test = await isNotificationTestMode(admin);
   await sendEmailWithAccessToken(
-    { to: to.join(", "), subject: test ? testModeSubject(mail.subject) : mail.subject, body: mail.body }, token);
+    {
+      to: to.join(", "), subject: test ? testModeSubject(mail.subject) : mail.subject, body: mail.body,
+      attachments: workDate ? await scheduleSheet(admin, workDate) : [],
+    }, token);
   return true;
 }
 
 const toLine = (r: CheckinRow): JobLine => ({
   job: shortJobName(r.projects?.name ?? "Job"), status: r.status, proposal: r.proposal, final: r.final_plan,
 });
+
+/** The PDF that goes with the email. The email still goes out if the PDF can't be made. */
+async function scheduleSheet(admin: Admin, workDate: string) {
+  try {
+    const pdf = schedulePdf(dayLabel(workDate), (await loadCheckins(admin, workDate)).map((r) => {
+      const { address, city } = r.projects ?? {};
+      const place = address && city && !address.toLowerCase().includes(city.toLowerCase()) ? `${address}, ${city}` : address;
+      return { ...toLine(r), address: place || null, color: projectColor(r.project_id) };
+    }));
+    return [{ filename: `Penney-Schedule-${workDate}.pdf`, mimeType: "application/pdf", content: pdf.toString("base64") }];
+  } catch (e) {
+    console.error("[tomorrow] schedule PDF failed", e instanceof Error ? e.message.slice(0, 300) : "unknown");
+    return [];
+  }
+}
 
 /**
  * Make the plan and put it on the board. The 7:30 pass is the same thing over
@@ -128,7 +148,7 @@ async function office(admin: Admin, workDate: string, mode: TomorrowMode) {
   if (!rows.length) return { jobs: 0, sent: false };
   const who = await people(admin);
   const mail = officeEmail(dayLabel(workDate), rows.map(toLine), APP_URL + TOMORROW_PATH);
-  return { jobs: rows.length, sent: await sendEmail(admin, who.jorge.id, officeList(mode), mail) };
+  return { jobs: rows.length, sent: await sendEmail(admin, who.jorge.id, officeList(mode), mail, workDate) };
 }
 
 /** Somebody changed the plan by hand after the 8 PM email: one short line to the same people. */
@@ -142,7 +162,7 @@ export async function sendLateChange(admin: Admin, row: CheckinRow, text: string
   await sendEmail(admin, who.jorge.id, officeList(mode), {
     subject: `Schedule change for ${dayLabel(row.work_date)}: ${job}`,
     body: `<b>${escapeHtml(job)}:</b> ${escapeHtml(text)}`,
-  });
+  }, row.work_date);
 }
 
 /** Called every 15 minutes. Does at most one step, each one once per work day. */
