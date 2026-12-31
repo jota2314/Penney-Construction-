@@ -12,6 +12,7 @@ import { aloud, asks } from "@/lib/robot/aloud";
 import type { Added, Card, Seen } from "@/lib/robot/types";
 import { cn } from "@/lib/utils";
 import { addFile } from "./add-file";
+import { tellPhone, type PhoneWork } from "./phone-link";
 import { useRobot, type Item, type Reply } from "./use-robot";
 
 /**
@@ -96,7 +97,7 @@ function Line({ item, onAnswer }: { item: Item; onAnswer: (id: string, yes: bool
 }
 
 /** besideChat: the page has its own chat on a wide screen, so the button shows only on smaller ones. */
-export function Robot({ besideChat = false }: { besideChat?: boolean }) {
+export function Robot({ besideChat = false, fromPhone = null }: { besideChat?: boolean; /** What they asked Max for on the phone. */ fromPhone?: PhoneWork | null }) {
   const typing = useKeyboardOpen();
   const talk = useRobot();
   const { say, busy } = talk;
@@ -145,9 +146,19 @@ export function Robot({ besideChat = false }: { besideChat?: boolean }) {
     if (said.length < 2 || busy || adding) return;
     stopListening(); hush();
     spoke.current = byVoice;
-    void follow(say(said, { page: (location.pathname + location.search).slice(0, 500), title: document.title.slice(0, 200), marks: marks.map((m) => m.seen) }, files, byVoice));
+    const answer = say(said, { page: (location.pathname + location.search).slice(0, 500), title: document.title.slice(0, 200), marks: marks.map((m) => m.seen) }, files, byVoice);
+    void follow(answer);
     setMarks([]); setFiles([]); setTyped(""); setNote(""); setMode("open");
+    return answer;
   }, [adding, busy, files, follow, hush, marks, say, stopListening]);
+
+  // Work from the phone waits its turn: never on top of a job that is running or a card that needs a tap.
+  const phoneDone = useRef("");
+  useEffect(() => {
+    if (!fromPhone || busy || adding || talk.waiting || phoneDone.current === fromPhone.id) return;
+    phoneDone.current = fromPhone.id;
+    void go(fromPhone.words)?.then((r) => tellPhone(fromPhone.id, !r || r.end === "error" ? "The robot on their screen could not finish it. The screen says why." : r.end === "ask" ? "The robot has it ready. There is a card on their screen to check and tap." : `The robot on their screen is done. It said: ${aloud(r.text)}`));
+  }, [adding, busy, fromPhone, go, talk.waiting]);
 
   const toTyping = useCallback((why = "") => { stopListening(); setTyped(transcript); setNote(why); setMode("open"); }, [stopListening, transcript]);
   const close = useCallback(() => { interrupt(); stopListening(); setMarks([]); setMode("off"); }, [interrupt, stopListening]);

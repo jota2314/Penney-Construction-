@@ -3,6 +3,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { getAnthropicClient, logAiUsage } from "@/lib/ai/claude";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { pokeBoard } from "./board";
+import { takeDesk } from "./desk";
+import { deskBrief, DESK_TOOLS } from "./desk-words";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
 import { takeOrders } from "./orders";
@@ -20,7 +22,9 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   if (error) throw new Error(error.message);
   if (!data) return null;
   const row = data as unknown as CallRow, calledIn = row.slot.startsWith("in-");
-  const TOOLS = row.can_do ? [...BASE, doTool(row.can_do)] : BASE, me = row.person_name.split(/\s+/)[0];
+  const orders = takeOrders(admin, row), desk = takeDesk(admin, row, orders?.news ?? []);
+  const brief = desk ? `${row.brief}\n\n${deskBrief(row.can_do!.name)}` : row.brief;
+  const TOOLS = row.can_do ? [...BASE, doTool(row.can_do), ...(desk ? DESK_TOOLS : [])] : BASE, me = row.person_name.split(/\s+/)[0];
   // Told once is told. If it can't be looked up, he says it.
   const keys = [row.person_key, ...(row.can_do?.name === "Jorge" || row.person_key === "voice-test" ? ["jorge", "voice-test"] : [])];
   const [client, past] = await Promise.all([
@@ -40,7 +44,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
         model: name, max_tokens: 1500, output_config: { effort: "low" }, tools: TOOLS as Anthropic.Tool[],
         // Nothing before the first word. The backup always thinks a little and takes no setting for it.
         ...(name === MODEL ? { thinking: { type: "disabled" as const } } : {}),
-        system: [{ type: "text", text: TALKER }, { type: "text", text: row.brief, cache_control: { type: "ephemeral" } }],
+        system: [{ type: "text", text: TALKER }, { type: "text", text: brief, cache_control: { type: "ephemeral" } }],
         messages: messages as Anthropic.MessageParam[],
       }, { signal, maxRetries: 0, timeout: 15_000 });
       stream.on("text", onText);
@@ -57,20 +61,20 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   // While the opening plays, get the connection and the instructions ready so the first answer is quick too.
   void client.messages.create({
     model: MODEL, max_tokens: 1, output_config: { effort: "low" }, thinking: { type: "disabled" }, tools: TOOLS as Anthropic.Tool[],
-    system: [{ type: "text", text: TALKER }, { type: "text", text: row.brief, cache_control: { type: "ephemeral" } }],
+    system: [{ type: "text", text: TALKER }, { type: "text", text: brief, cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content: "Hi" }],
   }, { maxRetries: 0, timeout: 8000 }).catch(() => {});
   const update = async (fields: Record<string, unknown>) => {
     const { error: e } = await admin.from("schedule_calls").update({ ...fields, updated_at: new Date().toISOString() }).eq("id", row.id);
     if (e) console.error("[calls] save failed", e.message);
   };
-  const orders = takeOrders(admin, row);
   const line = startLine({
-    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news: orders?.news, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
+    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news: orders?.news, desk: desk?.run, model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
     calledIn, hello: row.person_key === "voice-test" ? openingTry(me, told) : calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : me, told) : row.slot.startsWith("ask-") ? openingAsked(me, row.why.split(" ")[0], told) : row.slot.startsWith("back-") ? openingBack(me, told) : !row.items.length ? openingOffer(me, row.can_do?.waiting, told) : opening(me, told),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });
   const saved = line.finished.then(async (r) => {
+    desk?.finish();
     await orders?.finish();
     await update({
       status: "done", outcome: r.outcome, notes: r.notes, transcript: r.turns,

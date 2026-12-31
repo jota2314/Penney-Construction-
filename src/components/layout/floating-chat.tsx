@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { AIChatTrigger } from "@/components/command-center/ai-chat-trigger";
+import { PhoneLink, type PhoneWork } from "@/components/robot/phone-link";
 import { createClient } from "@/lib/supabase/client";
 
 // This component mounts on EVERY page via (app)/layout.tsx. Loading the chat
@@ -24,9 +25,15 @@ export function FloatingChat({ robot = false, onPhone = false }: { robot?: boole
 
 function FloatingRobot() {
   const pathname = usePathname();
-  // That page has its own chat about the open email.
-  if (/\/command-center\/email\//.test(pathname)) return null;
-  return <Robot besideChat={pathname === "/command-center/emails"} />;
+  const [work, setWork] = useState<PhoneWork | null>(null);
+  // That page has its own chat about the open email. Work from the phone still shows there.
+  const ownChat = /\/command-center\/email\//.test(pathname) && !work;
+  return (
+    <>
+      <PhoneLink onWork={setWork} />
+      {!ownChat && <Robot besideChat={pathname === "/command-center/emails"} fromPhone={work} />}
+    </>
+  );
 }
 
 /**

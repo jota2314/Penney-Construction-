@@ -13,7 +13,7 @@ export interface LineResult { outcome: Outcome | "hung_up" | "failed" | "silent"
 const PER_CHAR = 68, SILENCE = 9_000, SCREEN_WAIT = 40_000, GUESS_AFTER = 120, LAST_WORD = 2_500;
 
 export function startLine(o: {
-  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown, heard: number) => Promise<string>; news?: string[]; maxMs?: number;
+  ws: Socket; items: CallItem[]; hello: string; name?: string; calledIn?: boolean; model: Model; act?: (input: unknown, heard: number) => Promise<string>; news?: string[]; /** Looks things up, opens pages. Null for a tool that is not its own. */ desk?: (name: string, input: unknown) => Promise<string>; maxMs?: number;
   save?: (r: { notes: CallNote[]; turns: Turn[] }) => void; silence?: number; perChar?: number;
 }) {
   const { ws, items, model } = o, perChar = o.perChar ?? PER_CHAR, silence = o.silence ?? SILENCE;
@@ -93,6 +93,7 @@ export function startLine(o: {
   };
 
   async function reply() {
+    let looks = 0;
     while (!closed && !ending) {
       const heard = pending.splice(0).join(" ");
       const before = around();
@@ -136,7 +137,7 @@ export function startLine(o: {
         return hangUp("failed");
       }
       messages.push({ role: "assistant", content: blocks.length ? blocks : "(nothing)" });
-      let end: Outcome | null = null, refused = false, notDone = false;
+      let end: Outcome | null = null, refused = false, notDone = false, looked = false;
       for (const b of blocks) {
         if (b.type !== "tool_use") continue;
         let answer = "Saved.";
@@ -150,6 +151,10 @@ export function startLine(o: {
           answer = o.act ? await o.act(b.input, turns.filter((t) => t.by === "person").length).catch(() => "NOT DONE. Something broke on our end.") : "NOT DONE. Not on this call.";
           if (answer.startsWith("NOT DONE")) notDone = true;
         } else if (b.name === "end_call") { end = ((b.input as { outcome?: Outcome })?.outcome) ?? "partly"; answer = "Hanging up."; }
+        else if (o.desk) {
+          looked = true;
+          answer = ++looks > 5 ? "Enough looking for now. Answer with what you have." : await o.desk(b.name ?? "", b.input).catch(() => "That did not work.");
+        }
         results.push({ type: "tool_result", tool_use_id: b.id, content: answer });
       }
       o.save?.({ notes, turns });
@@ -169,6 +174,12 @@ export function startLine(o: {
         return hangUp(end, end !== "voicemail" && end !== "emergency");
       }
       if (pending.length) continue;
+      // He said "let me look". Now he says what he found.
+      if (looked) {
+        if (looks < 9) continue;
+        if (!spoken) say("Sorry, I can't get to that right now. What else you need?");
+        return listen();
+      }
       // It only wrote something down: go round again so it speaks.
       if (!spoken && results.length) { if (refused && trouble.push("note refused") > 6) return hangUp("failed"); continue; }
       return listen();
