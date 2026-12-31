@@ -8,6 +8,7 @@ import { getOverheadReport } from "./overhead";
 import { buildExpenseView, type ExpenseRecord } from "./expense-model";
 import { classifyPayment } from "./payment-classification";
 import { TRACK_LINES, trackLine, trackMonth, type TrackBill } from "./month-tracker";
+import { buildProfitMonths } from "./profit-loss";
 import type { OpenBill } from "./open-bills";
 
 /**
@@ -367,4 +368,36 @@ export const getOverheadDetail = cache(async () => {
     payrollThrough: report.payrollThrough,
     revenue: report.months.map((m) => ({ key: m.month.slice(0, 7), cents: toCents(m.revenue) ?? 0 })),
   };
+});
+
+/**
+ * Monthly profit and loss for Home: the last 12 months, never before January
+ * 2026 (earlier books are not complete). It rolls across the new year, so
+ * December stays on screen in January.
+ */
+export const getProfitMonths = cache(async () => {
+  const db = await createClient();
+  const today = todayET();
+  const [year, month] = today.split("-").map(Number);
+  const months = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(year, month - 12 + i, 1)).toISOString().slice(0, 7))
+    .filter((m) => m >= "2026-01");
+  const start = `${months[0]}-01`;
+  const end = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const [bills, receipts, splits] = await Promise.all([
+    financialRows((from, to) => db.from("invoices")
+      .select("id, vendor_name, vendor_type, trade, description, invoice_date, amount, paid_amount, payment_status, payment_method, project_id, is_capex, projects(is_overhead), estimate_line_items(description)")
+      .is("duplicate_of_id", null).gte("invoice_date", start).lte("invoice_date", end).order("id").range(from, to)),
+    financialRows((from, to) => db.from("payments_received").select("id, received_date, amount")
+      .gte("received_date", start).lte("received_date", end).order("id").range(from, to)),
+    financialRows((from, to) => db.from("payroll_month_splits").select("month, office_burdened, field_burdened, fees")
+      .order("month").range(from, to)),
+  ]);
+  return buildProfitMonths({
+    months, today, receipts, splits,
+    bills: bills.map((b) => ({
+      ...b,
+      is_overhead: one<{ is_overhead: boolean | null }>(b.projects)?.is_overhead ?? null,
+      line_text: one<{ description: string | null }>(b.estimate_line_items)?.description ?? null,
+    })),
+  });
 });

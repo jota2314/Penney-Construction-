@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { getFinanceWorkspace } from "@/lib/finance/workspace-data";
 import { getCollectionPace } from "@/lib/finance/collection-pace";
-import { billLedger, getBankYear, getExpenseLedger, getIncomeLedger, getLockedMonths, getOverheadDetail, getSpendingNow, weekStart, type ExplorerLine } from "@/lib/finance/preview-data";
+import { billLedger, getBankYear, getExpenseLedger, getIncomeLedger, getLockedMonths, getOverheadDetail, getProfitMonths, getSpendingNow, weekStart, type ExplorerLine } from "@/lib/finance/preview-data";
 import { OUTFLOW_GROUPS } from "@/lib/finance/cash-statement";
 import { YearExplorer, type ExplorerBook } from "./year-explorer";
 import { TransactionSearch } from "@/components/finances/transaction-search";
 import { Ledger } from "./ledger";
+import { MonthProfit } from "./month-profit";
 import { healthFor, isActionableCollection, isOpenJob, total, underbilledBy, wipFor } from "@/lib/finance/workspace-model";
 import { BAD, Chip, Empty, Figure, IN, Meter, Panel, RowLink, Tabs, WARN, day, dayShort, monthName, short, usd, usd0 } from "./kit";
 
@@ -22,7 +23,7 @@ const toCents = (dollars: number) => Math.round(dollars * 100);
 /* ------------------------------------------------------------------ Home */
 
 export async function HomeView() {
-  const [data, pace, bankYear, spend] = await Promise.all([getFinanceWorkspace(), getCollectionPace(), getBankYear(), getSpendingNow().catch(() => null)]);
+  const [data, pace, bankYear, spend, profit] = await Promise.all([getFinanceWorkspace(), getCollectionPace(), getBankYear(), getSpendingNow().catch(() => null), getProfitMonths()]);
   const { statement, tieOut, unmatched } = bankYear;
 
   const open = data.collections.filter(isActionableCollection);
@@ -52,6 +53,8 @@ export async function HomeView() {
 
   return (
     <div className="space-y-6">
+      <MonthProfit months={profit} bankNet={Object.fromEntries(months.map((m) => [m.key, m.net]))} />
+
       <section className="rounded-2xl border bg-card p-5 sm:p-7">
         <div className="grid gap-6 sm:grid-cols-3">
           <Figure size="lg" label="Clients owe us" value={usd(owed)} tone={IN}
