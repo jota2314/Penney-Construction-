@@ -1,5 +1,5 @@
 import "server-only";
-import { sendEmailWithAccessToken } from "@/lib/google/gmail";
+import { sendLargeEmailWithAccessToken } from "@/lib/google/gmail";
 import { getAccessTokenFromRefreshToken } from "@/lib/google/server-auth";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { bare, escapeHtml, phoneText } from "./send-as-words";
@@ -24,16 +24,17 @@ export function signatureOf(p: { name: string; email: string; phone?: string | n
 <div style="color:${GREY};font-size:13px;line-height:1.7">${phone ? `${label("M")}&nbsp;${phone}&nbsp;&nbsp;&nbsp;` : ""}${label("E")}&nbsp;<a href="mailto:${escapeHtml(p.email)}" style="color:${GREY};text-decoration:none">${escapeHtml(p.email)}</a><br>${label("W")}&nbsp;<a href="${SITE}" style="color:${GREY};text-decoration:none">www.PenneyConstructionInc.com</a></div></td></tr></table>`;
 }
 
+export interface MailFile { filename: string; mimeType: string; content: string }
 /** One email from this person's own mailbox, signed by them. Never from anybody else's: if theirs is not connected, it fails. */
-export async function sendAs(admin: Admin, profileId: string | null, phone: string | null, to: { name: string; email: string }, items: { job: string; text: string }[], cc?: string): Promise<void> {
+export async function sendAs(admin: Admin, profileId: string | null, phone: string | null, to: { name: string; email: string }, items: { job: string; text: string }[], cc?: string, more: { subject?: string; files?: MailFile[]; threadId?: string } = {}): Promise<{ id: string; threadId: string }> {
   if (!profileId) throw new Error("no mailbox on file for whoever asked");
   const { data: me, error } = await admin.from("profiles").select("full_name, email, google_refresh_token").eq("id", profileId).maybeSingle();
   if (error) throw new Error(error.message);
   const token = me?.google_refresh_token ? await getAccessTokenFromRefreshToken(me.google_refresh_token as string) : null;
   if (!token || !me?.email) throw new Error("their Gmail is not connected to the app, they need to sign in again");
   const name = (me.full_name as string | null) ?? "Penney Construction", jobs = [...new Set(items.map((i) => i.job).filter(Boolean))];
-  await sendEmailWithAccessToken({
-    to: to.email, ...(cc && cc !== (me.email as string).toLowerCase() ? { cc } : {}), subject: jobs.join(", ") || `Quick note from ${name.split(/\s+/)[0]}`, signature: signatureOf({ name, email: me.email as string, phone }),
+  return sendLargeEmailWithAccessToken({
+    to: to.email, ...(cc && cc !== (me.email as string).toLowerCase() ? { cc } : {}), ...(more.threadId ? { threadId: more.threadId } : {}), ...(more.files?.length ? { attachments: more.files } : {}), subject: more.subject || jobs.join(", ") || `Quick note from ${name.split(/\s+/)[0]}`, signature: signatureOf({ name, email: me.email as string, phone }),
     body: [`Hi ${escapeHtml(to.name.split(/[\s,]+/)[0])},`, ...items.map((i) => `${jobs.length > 1 && i.job ? `<b>${escapeHtml(i.job)}:</b> ` : ""}${escapeHtml(bare(i.text))}`), `Thanks,\n${escapeHtml(name.split(/\s+/)[0])}`].join("\n\n"),
   }, token);
 }

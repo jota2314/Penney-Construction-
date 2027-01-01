@@ -15,7 +15,7 @@ function fake({ email = "j@x", on = true, work = [] } = {}) {
   const from = (t) => {
     let patch = null; const f = {};
     const q = {
-      select: () => q, gte: () => q, order: () => q, limit: () => q, is: (k) => ((f[`null_${k}`] = 1), q),
+      select: () => q, gte: () => q, or: () => q, order: () => q, limit: () => q, is: (k) => ((f[`null_${k}`] = 1), q),
       eq: (k, v) => ((f[k] = v), q), in: (k, v) => ((f.ids = v), q), update: (p) => ((patch = p), q),
       insert: async (r) => { added.push(r); work.unshift({ id: `n${added.length}`, status: "new", said: null, session: null, told_at: null, created_at: "", ...r }); return { error: null }; },
       maybeSingle: async () => ({ data: t === "profiles" ? { email } : on ? { seen_at: new Date().toISOString() } : { seen_at: "2020-01-01" } }),

@@ -31,10 +31,10 @@ function world(o = {}) {
   const day = { todayET: () => DAY, addDays: add, etParts: () => ({ hour: o.hour ?? 9 }), etTimeLabel: () => "9:05 AM" }, run = { workDateAfter: (d) => add(d, o.holiday ? 2 : 1) };
   const missed = (r) => r.status === "no_answer" || ["voicemail", "busy"].includes(r.outcome ?? "");
   const push = src("push", (n) => ({
-    "@/lib/auth/role-access": { JORGE_EMAILS: ["jorge@x", "jorge2@x"] }, "@/lib/sub-portal/et-day": day, "@/lib/tomorrow/run": run, "@/lib/subs/sub-digest": { shortJobName: (x) => x }, "./push-words": words, "./talk": { plainWords: (s) => s.toLowerCase().trim() }, "./send-as": { sendAs: async (_a, me, _p, to, items, cc) => { mail.push([me, to.email, items[0].text, cc]); if (o.mailBroken) throw new Error("Gmail refused"); } },
+    "@/lib/auth/role-access": { JORGE_EMAILS: ["jorge@x", "jorge2@x"] }, "@/lib/sub-portal/et-day": day, "@/lib/tomorrow/run": run, "@/lib/subs/sub-digest": { shortJobName: (x) => x }, "@/lib/subs/award": {}, "./push-words": words, "./talk": { plainWords: (s) => s.toLowerCase().trim() }, "./send-as": { sendAs: async (_a, me, _p, to, items, cc) => { mail.push([me, to.email, items[0].text, cc]); if (o.mailBroken) throw new Error("Gmail refused"); } },
     "@/lib/change-orders/service": { sendChangeOrderToClient: async (_a, who, id) => { sent.push([who.email, id]); if (o.mailBroken) throw new Error("Gmail refused"); return { to: "client@x" }; } },
   })[n] ?? {});
-  const orders = src("orders", (n) => ({
+  const orders = src("orders", (n) => ({ "./back-words": src("back-words"),
     "./push": push, "@/lib/sub-portal/et-day": day, "@/lib/tomorrow/run": run, "@/lib/tomorrow/propose": { planContext: async () => ({ jobs: [] }) },
     "./can": { isHim: (p) => p.profileId === "jorge", isBoss: () => true, canDo: () => ({ jobs: [], people: [], sure: true }), cameOf: () => [] }, "./log": { recentCalls: async () => structuredClone(calls) }, "./texts": { canText: async () => new Set() },
     "./look": { callMode: async () => o.mode ?? "jorge", callVoice: async () => "v", closeOldCalls: async () => {}, missed, reachable: async () => TEAM, officePeople: async () => [] }, "./talk": { brief: () => "b", briefBoss: () => "", emailGate: () => () => ({}) }, "./main-words": { listenFor: () => [] }, "./twilio": { placeCall: async (to) => (rung.push(to), "sid") },

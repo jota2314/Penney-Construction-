@@ -3,9 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { normalizeTradeKey } from "@/lib/trade-key";
+import { awardQuoteWith } from "@/lib/subs/award";
 import { resolveSubcontractorId } from "@/lib/subs/resolve-subcontractor";
-import { subContractLockMessage } from "@/lib/subs/agreements";
-import { subContractLockedMessage } from "@/lib/sub-portal/statuses";
 import type { QuoteRequest } from "@/types/database";
 
 // Server actions behind the project Subs tab: quick manual quote entry,
@@ -77,61 +76,9 @@ export async function awardQuote(quoteId: string, declineOthers: boolean) {
   } = await supabase.auth.getUser();
   if (!user) return { error: "Not authenticated", declinedIds: [] };
 
-  const { data: quote } = await supabase
-    .from("quote_requests")
-    .select("id, project_id, trade, subcontractor_id, amount, received_at")
-    .eq("id", quoteId)
-    .single();
-  if (!quote) return { error: "Quote not found", declinedIds: [] };
-
-  if (quote.project_id && quote.subcontractor_id && quote.amount) {
-    const locked = await subContractLockMessage(supabase, quote.project_id, quote.subcontractor_id);
-    if (locked) return { error: locked, declinedIds: [] };
-    const { error: linkError } = await supabase.from("project_subcontractors").upsert(
-      {
-        project_id: quote.project_id,
-        subcontractor_id: quote.subcontractor_id,
-        contract_amount: quote.amount,
-        // An award puts him on the job for Weekly Close, even if a QR
-        // check-in had linked him as visit_only first.
-        status: "active",
-      },
-      { onConflict: "project_id,subcontractor_id" }
-    );
-    if (linkError) return { error: subContractLockedMessage(linkError) ?? linkError.message, declinedIds: [] };
-  }
-
-  const updates: Record<string, unknown> = { status: "accepted" };
-  if (!quote.received_at) updates.received_at = new Date().toISOString();
-  const { error } = await supabase
-    .from("quote_requests")
-    .update(updates)
-    .eq("id", quoteId);
-  if (error) return { error: error.message, declinedIds: [] };
-
-  // Decline the losing quotes for the same trade (trades are free text, so
-  // match on the normalized key in JS rather than raw equality in SQL).
-  let declinedIds: string[] = [];
-  if (declineOthers && quote.project_id && quote.trade) {
-    const tradeKey = normalizeTradeKey(quote.trade);
-    const { data: rivals } = await supabase
-      .from("quote_requests")
-      .select("id, trade, status")
-      .eq("project_id", quote.project_id)
-      .neq("id", quoteId)
-      .in("status", ["just_sent", "awaiting_reply", "received", "in_progress"]);
-    declinedIds = (rivals ?? [])
-      .filter((r) => normalizeTradeKey(r.trade) === tradeKey)
-      .map((r) => r.id);
-    if (declinedIds.length > 0) {
-      await supabase
-        .from("quote_requests")
-        .update({ status: "declined" })
-        .in("id", declinedIds);
-    }
-  }
-
-  if (quote.project_id) revalidatePath(`/projects/${quote.project_id}`);
+  const { error, declinedIds, projectId } = await awardQuoteWith(supabase, quoteId, declineOthers);
+  if (error) return { error, declinedIds: [] };
+  if (projectId) revalidatePath(`/projects/${projectId}`);
   return { error: null, declinedIds };
 }
 

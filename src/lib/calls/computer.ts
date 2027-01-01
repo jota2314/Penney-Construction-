@@ -21,8 +21,9 @@ export async function takeComputer(admin: Admin, row: CallRow, news: string[]) {
     const { data } = await admin.from("computer_helper").select("seen_at").eq("id", "jorge").maybeSingle();
     return !!data && Date.now() - Date.parse(data.seen_at as string) < ALIVE;
   };
+  // The last day, and what finished before that and he never heard: nobody rings him with it, so it waits here.
   const lately = async () => {
-    const { data, error } = await admin.from("computer_work").select(FIELDS).eq("for_id", me).gte("created_at", new Date(Date.now() - DAY).toISOString()).order("created_at", { ascending: false }).limit(20);
+    const { data, error } = await admin.from("computer_work").select(FIELDS).eq("for_id", me).or(`created_at.gte.${new Date(Date.now() - DAY).toISOString()},and(created_at.gte.${new Date(Date.now() - 14 * DAY).toISOString()},told_at.is.null,ended_at.not.is.null)`).order("created_at", { ascending: false }).limit(20);
     if (error) throw new Error(error.message);
     return (data ?? []) as Work[];
   };
@@ -98,7 +99,7 @@ export async function takeComputer(admin: Admin, row: CallRow, news: string[]) {
         const { error } = await admin.from("computer_work").insert(add);
         if (error) throw new Error(error.message);
         void watch();
-        return "His computer has it and is working. It takes a few minutes. Say so in a few words, if you have not. You'll hear here when it's done, or call him back if he hangs up. Go on talking.";
+        return "His computer has it and is working. It takes a few minutes. Say so in a few words, if you have not. You'll hear here when it's done. Only if he tells you to call him back do you ring him with it. Go on talking.";
       } catch (e) {
         console.error("[calls] computer", e instanceof Error ? e.message.slice(0, 200) : "unknown");
         return "That did not reach his computer, something broke on our end. Tell him straight.";

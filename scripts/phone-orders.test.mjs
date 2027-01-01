@@ -36,7 +36,7 @@ function world(o = {}) {
     "server-only": {}, "@/lib/board/crew-board-data": {}, "@/lib/board/crew-colors": {}, "@/lib/schedule/revalidate": {},
     "@/lib/sub-portal/et-day": { todayET: () => "2027-01-04", addDays: (d, n) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10), etParts: () => ({ hour: o.hour ?? 10 }), etTimeLabel: () => "10:00 AM" },
     "@/lib/tomorrow/plan": {}, "@/lib/tomorrow/propose": { planContext: async () => ({ jobs: [{ ref: "J1", p: { id: "p1" } }] }) }, "@/lib/tomorrow/run": { workDateAfter: (d) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10) },
-    "./can": { ...canFile, isBoss: () => false }, "./log": { recentCalls: async () => structuredClone(rows) }, "./texts": {}, "./look": { callVoice: async () => "v", canEmail: (p) => !!p.email, reachable: async () => people, officePeople: async () => [] }, "./main-words": { listenFor: (a) => a },
+    "./back-words": src("back-words"), "./can": { ...canFile, isBoss: () => false }, "./log": { recentCalls: async () => structuredClone(rows) }, "./texts": {}, "./look": { callVoice: async () => "v", canEmail: (p) => !!p.email, reachable: async () => people, officePeople: async () => [] }, "./main-words": { listenFor: (a) => a },
     "./send-as": { sendAs: async (_a, profile, phone, to, items) => { if (o.mail) throw new Error(o.mail); mails.push({ profile, phone, to: to.email, items }); } },
     "./talk": talk, "./twilio": { placeCall: async (to, id) => { if (o.phone) throw new Error(o.phone); rung.push({ to, id }); return "CA1"; } },
   };
@@ -90,7 +90,7 @@ test("no number means he offers an email, not a question sent as an email", asyn
 test("nobody is rung at night", async () => { const w = world({ hour: 21 }); assert.match(await w.t.act(say("call", "S1", "x")), /too late/); });
 
 const mail = async (me, token = "tok") => {
-  const sent = []; const x = src("send-as", (n) => ({ "server-only": {}, "@/lib/google/gmail": { sendEmailWithAccessToken: async (m, t) => sent.push({ ...m, t }) }, "@/lib/google/server-auth": { getAccessTokenFromRefreshToken: async () => token }, "./send-as-words": src("send-as-words", () => ({})) }[n]));
+  const sent = []; const x = src("send-as", (n) => ({ "server-only": {}, "@/lib/google/gmail": { sendLargeEmailWithAccessToken: async (m, t) => sent.push({ ...m, t }) }, "@/lib/google/server-auth": { getAccessTokenFromRefreshToken: async () => token }, "./send-as-words": src("send-as-words", () => ({})) }[n]));
   const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: me, error: null }) };
   const err = await x.sendAs({ from: () => q }, "ph", "+19788155319", { name: "Vic Electric", email: "vic@x.com" }, [{ job: "Alder Street", text: "Start <Monday> at 7" }]).then(() => "", (e) => e.message); return { sent, err };
 };

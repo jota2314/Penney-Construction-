@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { pokeBoard } from "@/lib/calls/board";
 import { lookAndCall } from "@/lib/calls/look";
 import { pushCalls } from "@/lib/calls/orders";
+import { sendSubMail } from "@/lib/calls/sub-mail";
 import { answerTexts, textsOn } from "@/lib/calls/texts";
 import { answerOurNumber, phoneMissing, readOurTexts } from "@/lib/calls/twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -24,12 +25,15 @@ export async function GET(request: Request) {
   })().catch((e) => console.error("[texts] check failed", e instanceof Error ? e.message.slice(0, 200) : "unknown"));
   // Anything a call left behind that never reached the board.
   await pokeBoard();
+  // The quotes and answers we still need from subs. First, so a call that breaks can't stop it.
+  const mail = await sendSubMail(admin).catch((e) => ({ skipped: e instanceof Error ? e.message.slice(0, 200) : "unknown", sent: [] as string[], closed: 0 }));
+  console.log("[calls] sub mail", { skipped: mail.skipped ?? null, sent: mail.sent.length, closed: mail.closed });
   try {
     const r = await lookAndCall(admin);
     console.log("[calls] look", { skipped: r.skipped ?? null, called: r.called.length, texted: r.texted.length, noPhone: r.noPhone.length, failed: r.failed.length });
     const p = await pushCalls(admin).catch((e) => ({ skipped: e instanceof Error ? e.message.slice(0, 200) : "unknown", called: [] as string[] }));
     console.log("[calls] push", { skipped: p.skipped ?? null, called: p.called.length });
-    return NextResponse.json({ ...r, pushed: p });
+    return NextResponse.json({ ...r, pushed: p, mail });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[cron] schedule calls failed:", message);

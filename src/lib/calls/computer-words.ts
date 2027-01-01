@@ -25,7 +25,7 @@ export const computerBrief = (on: boolean, past: PastWork[]) => `Jorge's compute
 - Look at what is still running before you start something. Never give it the same job twice. One email is one job.
 - "Check my emails", "what came in", "read me that email": my_computer does it, with nothing open. Say in work that he wants to hear who wrote, about which job, and what needs him.
 - If he asks what the robot or the computer said, tell him all of it from what came back in this call, not just one piece. Never say you can't read it.
-- Never say it's done before you hear it. If he hangs up first, you'll call him back with it, and you can say so.
+- Never say it's done before you hear it. You call him back with it only if he says to call him back on this call. If he didn't, it waits for the next time he calls. Never offer or promise a call back he didn't ask for.
 - ${on ? "His computer is on and connected right now." : "His computer is NOT connected right now: it is off, asleep or signed out. Say so if he asks for it. Everything else still works."}${past.length ? `\nWhat his computer did lately. Tell him what he has not heard yet:\n${past.map(line).join("\n")}` : ""}`;
 export const openingDone = (name: string) => `Hey ${name}, it's Max. Your computer got back to me. Got a second?`;
 

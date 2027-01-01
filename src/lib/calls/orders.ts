@@ -7,6 +7,7 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { tidy, withoutMoney, WORK_MAX } from "@/lib/tomorrow/plan";
 import { planContext } from "@/lib/tomorrow/propose";
 import { workDateAfter } from "@/lib/tomorrow/run";
+import { saidStop, wantsCall } from "./back-words";
 import { cameLine, cameOf, canDo, isBoss, isHim } from "./can";
 import { recentCalls, type CallRow } from "./log";
 import { askByText, canText } from "./texts";
@@ -198,7 +199,10 @@ export function takeOrders(admin: Admin, row: CallRow) {
   };
 }
 
-/** His computer finished after he hung up: ring him with it, once, in working hours. Otherwise he hears it when he calls. */
+/** What this person said to us today, oldest first. */
+const talksOf = (rows: CallRow[], key: string) => rows.filter((x) => x.person_key === key).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).map((x) => x.transcript);
+
+/** His computer finished after he hung up: ring him with it, once, and only when he asked for a call back. Otherwise he hears it when he calls. */
 export async function computerCallBack(admin: Admin, id: string): Promise<string> {
   const { data: work, error } = await admin.from("computer_work").select("id,call_id,status,told_at,ended_at").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
@@ -207,6 +211,7 @@ export async function computerCallBack(admin: Admin, id: string): Promise<string
   if (hour < OPEN || hour >= CLOSE) return "too early or too late to call";
   const today = todayET(), rows = await recentCalls(admin, today, 0), r = rows.find((x) => x.id === work.call_id);
   if (!r?.can_do?.sure) return "no such call";
+  if (!wantsCall(r.transcript) || saidStop(talksOf(rows, r.person_key))) return "he did not ask for a call back";
   // Still talking to him, on this call or another: he hears it there.
   if (rows.some((x) => x.person_key === r.person_key && (x.status === "calling" || x.status === "talking") && Date.now() - Date.parse(x.updated_at) < 6 * 60_000)) return "he is on the phone";
   if (process.env.NODE_ENV !== "production") return "not here";
@@ -259,6 +264,7 @@ export async function pushCalls(admin: Admin): Promise<{ skipped?: string; calle
     const his = isHim(who), mine = pushesOf(all, his ? jorges : [who.profileId!], his), theirs = rows.filter((r) => r.person_key === who.key);
     if (!mine.length || stops.data?.some((s) => s.person_key === who.key)) continue;
     if (theirs.some((r) => ["planned", "calling", "talking"].includes(r.status))) continue;
+    if (saidStop(talksOf(theirs, who.key))) continue;
     const tries = theirs.filter((r) => r.slot.startsWith("push-"));
     if (tries.some((r) => !missed(r)) || tries.length >= 2 || tries.some((r) => at.getTime() - Date.parse(r.created_at) < 110 * 60_000)) continue;
     // Jorge already had his morning call.
