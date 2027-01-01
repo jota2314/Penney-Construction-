@@ -14,7 +14,9 @@ import { listenFor } from "./main-words";
 import { callXml, sayXml, usPhone } from "./twilio";
 
 type Admin = ReturnType<typeof createAdminClient>;
-const KNOWN_A_DAY = 12, UNKNOWN_A_DAY = 3, ALL_UNKNOWN_A_DAY = 25, DAYS_AHEAD = 10, JOBS = 14;
+/** Jorge hit the old limit of 12 on 12/31 and Max would not talk to him. Our own people call all day; the big number only stops a phone stuck on redial. */
+export const callsADay = (who: Reach | null, vouched: boolean) => !who ? 3 : vouched && (isBoss(who) || isOffice(who)) ? 200 : 12;
+const ALL_UNKNOWN_A_DAY = 25, DAYS_AHEAD = 10, JOBS = 14;
 
 /** The jobs this person may hear about, with what the board says on them. */
 export function mayHear(ctx: Awaited<ReturnType<typeof planContext>>, who: Reach, today: string, workDate: string): CallItem[] {
@@ -47,7 +49,7 @@ export async function takeInbound(admin: Admin, from: string, sid: string, vouch
   const who = phone ? people.find((p) => p.phone === phone) ?? office_.find((p) => p.phone === phone) ?? null : null;
   const key = who?.key ?? `unknown:${phone ?? "hidden"}`;
   const calledIn = rows.filter((r) => r.slot.startsWith("in-"));
-  if (calledIn.filter((r) => r.person_key === key).length >= (who ? KNOWN_A_DAY : UNKNOWN_A_DAY)
+  if (calledIn.filter((r) => r.person_key === key).length >= callsADay(who, vouched)
     || (!who && calledIn.filter((r) => r.person_key.startsWith("unknown:")).length >= ALL_UNKNOWN_A_DAY)) {
     return sayXml("Hi, this is the scheduling line at Penney Construction. We already talked a few times today. Please try again tomorrow.");
   }

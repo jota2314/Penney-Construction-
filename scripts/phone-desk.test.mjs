@@ -82,3 +82,10 @@ test("on the call he looks, then speaks again by himself, and can't loop forever
   assert.deepEqual(a.said, ["Hey.", "Let me look.", "They framed the windows."]); assert.equal(a.asked[1].at(-1).content[0].content, "John framed the windows");
   const b = await run((n) => [use(n)], async () => "x"); assert.ok(b.asked.length < 12, String(b.asked.length)); assert.match(b.said.at(-1), /can't get to that/);
 });
+
+test("our own people can call him all day, and a number nobody vouches for can not", () => {
+  const { callsADay } = src("calls/inbound", (n) => (n === "./can" ? { isBoss: (w) => w.email === "jorge@x", isOffice: (w) => w.email === "luis@x" } : {}));
+  for (const email of ["jorge@x", "luis@x"]) { assert.ok(callsADay({ email }, true) >= 100); assert.equal(callsADay({ email }, false), 12); }
+  assert.equal(callsADay({ email: "sub@x" }, true), 12);
+  assert.equal(callsADay(null, true), 3);
+});
