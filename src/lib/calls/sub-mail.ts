@@ -13,12 +13,21 @@ import { chaseMail, firstMail, safeWords, subjectOf } from "./sub-mail-words";
 type Admin = ReturnType<typeof createAdminClient>;
 /** A stop in case something goes wrong, not the plan. */
 const A_DAY = 10, A_SUB = 2, TIMES = 3, MOST_BYTES = 15 * 1024 * 1024, RYAN = "rpenney@penneyconstructioninc.com";
-const LIVE = ["lead", "estimating", "proposal_sent", "contracted", "in_progress"], WAITING = ["just_sent", "awaiting_reply", "received", "in_progress"];
+export const LIVE = ["lead", "estimating", "proposal_sent", "contracted", "in_progress"];
+const WAITING = ["just_sent", "awaiting_reply", "received", "in_progress"];
 /** Drawings only, and never one that sounds like our money. */
 const MONEY_FILE = /price|pricing|estimate|proposal|quote|budget|invoice|contract|cost/i;
 interface Row {
   id: string; project_id: string; kind: "get_quote" | "ask_sub"; trade: string | null; words: string | null; file_ids: string[] | null; quote_id: string | null; thread_id: string | null; tries: number; sent_at: string | null; first_sent_at: string | null; subcontractor_id: string;
   projects: { name: string; status: string; assigned_pm: string | null } | null; subcontractors: { company_name: string | null; contact_name: string | null; email: string | null; is_active: boolean | null } | null;
+}
+/** This trade needs no more asking on that job: the price is in from him, or somebody has the work. */
+export async function tradeSettled(admin: Admin, r: Pick<Row, "project_id" | "trade" | "subcontractor_id">): Promise<{ price: string | null } | null> {
+  const { data, error } = await admin.from("quote_requests").select("id,subcontractor_id,trade,amount,status").eq("project_id", r.project_id);
+  if (error) throw new Error(error.message);
+  const same = (data ?? []).filter((q) => normalizeTradeKey(q.trade) === normalizeTradeKey(r.trade));
+  const price = same.find((q) => q.subcontractor_id === r.subcontractor_id && Number(q.amount) > 0 && WAITING.includes(q.status));
+  return price || same.some((q) => ["accepted", "approved"].includes(q.status)) ? { price: (price?.id as string | undefined) ?? null } : null;
 }
 const why = (e: unknown) => (e instanceof Error ? e.message.slice(0, 200) : "unknown");
 
@@ -63,14 +72,11 @@ export async function sendSubMail(admin: Admin): Promise<{ skipped?: string; sen
       if (!sub || sub.is_active === false || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/.test(mail)) { await close("stuck", "No email on file for them."); continue; }
       if (!r.first_sent_at && !safeWords(r.words ?? "")) { await close("dropped", "The email said something he may not write by himself."); continue; }
       if (r.kind === "get_quote") {
-        const { data: quotes, error: qe } = await admin.from("quote_requests").select("id,subcontractor_id,trade,amount,status").eq("project_id", r.project_id);
-        if (qe) throw new Error(qe.message);
-        const same = (quotes ?? []).filter((q) => normalizeTradeKey(q.trade) === normalizeTradeKey(r.trade));
-        const price = same.find((q) => q.subcontractor_id === r.subcontractor_id && Number(q.amount) > 0 && WAITING.includes(q.status));
-        if (same.some((q) => ["accepted", "approved"].includes(q.status)) || price) {
+        const over = await tradeSettled(admin, r);
+        if (over) {
           // The line that only said we asked is not needed once the real one is there.
-          if (r.quote_id && price?.id !== r.quote_id) await admin.from("quote_requests").delete().eq("id", r.quote_id).is("amount", null).in("status", ["just_sent", "awaiting_reply"]);
-          await close("done", price ? "The price is in." : "That trade is already awarded."); continue;
+          if (r.quote_id && over.price !== r.quote_id) await admin.from("quote_requests").delete().eq("id", r.quote_id).is("amount", null).in("status", ["just_sent", "awaiting_reply"]);
+          await close("done", over.price ? "The price is in." : "That trade is already awarded."); continue;
         }
       }
       if (r.first_sent_at && r.sent_at) {

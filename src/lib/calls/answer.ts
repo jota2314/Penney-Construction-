@@ -13,6 +13,8 @@ import { openingDay, studyBrief, studyFor } from "./study";
 import { takeDesk } from "./desk";
 import { deskBrief, DESK_TOOLS } from "./desk-words";
 import { lessonsFor } from "./lessons";
+import { takeAsks } from "./sub-calls";
+import { SUB_TOOL, subTalker } from "./sub-call-words";
 import { startLine, type Block, type Model, type Socket } from "./line";
 import type { CallRow } from "./log";
 import { takeOrders } from "./orders";
@@ -35,7 +37,9 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   const lookOnly = !!row.can_do?.lookOnly, orders = lookOnly ? undefined : takeOrders(admin, row), news = orders?.news ?? [], desk = takeDesk(admin, row, news);
   const computer = await takeComputer(admin, row, news).catch(() => undefined);
   // He called, or his computer is calling him back: he gets his main assistant, not the scheduler. Calls with questions for him stay as they were.
-  const main = !!computer && (calledIn || row.slot.startsWith("pc-") || ["day-", "push-"].some((s) => row.slot.startsWith(s))), talker = main ? MAIN_TALKER : desk ? talkerFor(TALKER) : TALKER, MODEL = computer ? SMART : QUICK, BACKUP = computer ? QUICK : SMART;
+  const main = !!computer && (calledIn || row.slot.startsWith("pc-") || ["day-", "push-"].some((s) => row.slot.startsWith(s))), asks = await takeAsks(admin, row).catch((e) => { console.error("[calls] asks", e instanceof Error ? e.message.slice(0, 200) : "unknown"); return undefined; });
+  // A price said on the phone has to be heard right, so a sub who owes us one gets the smarter one too.
+  const talker = main ? MAIN_TALKER : desk ? talkerFor(TALKER) : asks ? subTalker(TALKER) : TALKER, MODEL = computer || asks ? SMART : QUICK, BACKUP = MODEL === SMART ? QUICK : SMART;
   const ahead: string[] = [];
   for (let d = row.work_date; ahead.length < 6; d = workDateAfter(d)) ahead.push(d);
   // Without them he still talks, so a failed lookup never costs the call.
@@ -44,8 +48,8 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
   const plain = main ? mainBrief(row.can_do!, { today: todayET(), now: etTimeLabel(new Date()), days: ahead, computer: computer!.brief, before, lessons, study: study ? studyBrief(study) : undefined }) : desk ? `${row.brief}\n\n${deskBrief(row.can_do!.name, lookOnly ? row.can_do!.jobs : undefined)}${computer ? `\n\n${computer.brief}` : ""}` : row.brief;
   // What he is pushing on this person's own jobs. If it can't be looked up, the call goes on without it.
   const pushes = await takePushes(admin, row).catch((e) => { console.error("[calls] pushes", e instanceof Error ? e.message.slice(0, 200) : "unknown"); return undefined; });
-  const brief = pushes ? `${plain}\n\n${pushes.brief}` : plain;
-  const TOOLS = row.can_do ? [...BASE, ...(lookOnly ? [] : [doTool(row.can_do)]), ...(desk ? DESK_TOOLS : []), ...(computer ? [COMPUTER_TOOL] : []), ...(pushes ? [PUSH_TOOL] : [])] : BASE, me = row.person_name.split(/\s+/)[0];
+  const brief = [plain, pushes?.brief, asks?.brief].filter(Boolean).join("\n\n");
+  const TOOLS = row.can_do ? [...BASE, ...(lookOnly ? [] : [doTool(row.can_do)]), ...(desk ? DESK_TOOLS : []), ...(computer ? [COMPUTER_TOOL] : []), ...(pushes ? [PUSH_TOOL] : [])] : asks ? [...BASE, SUB_TOOL] : BASE, me = row.person_name.split(/\s+/)[0];
   // Told once is told. If it can't be looked up, he says it.
   const [client, past] = await Promise.all([
     getAnthropicClient(admin),
@@ -89,7 +93,7 @@ export async function answerCall(admin: Admin, ws: Socket, callId: string, sid: 
     if (e) console.error("[calls] save failed", e.message);
   };
   const line = startLine({
-    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news, toldNow: computer?.toldNow, desk: desk && ((tool, input, heard) => (pushes && tool === PUSH_TOOL.name ? pushes.run(input, heard) : computer && tool === COMPUTER_TOOL.name ? computer.run(input, heard) : desk.run(tool, input))), model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
+    ws, items: row.items.length || !row.can_do ? row.items : row.can_do.jobs.map((j) => ({ code: j.code, projectId: j.projectId, job: j.job, ask: "", options: "" })), act: orders?.act, news, toldNow: computer?.toldNow, desk: asks ? (tool, input) => (tool === SUB_TOOL.name ? asks.run(input) : Promise.resolve("No such tool.")) : desk && ((tool, input, heard) => (pushes && tool === PUSH_TOOL.name ? pushes.run(input, heard) : computer && tool === COMPUTER_TOOL.name ? computer.run(input, heard) : desk.run(tool, input))), model, name: row.person_name.split(/\s+/)[0], maxMs: (TALK_SECONDS - 15) * 1000,
     calledIn, silence: main ? 15_000 : undefined, hello: row.person_key === "voice-test" ? openingTry(me, told) : calledIn ? openingIn(row.person_key.startsWith("unknown:") ? null : me, told) : row.slot.startsWith("ask-") ? openingAsked(me, row.why.split(" ")[0], told) : row.slot.startsWith("push-") && pushes ? openingPush(me, pushes.jobs, told) : row.slot.startsWith("day-") ? openingDay(me, study) : row.slot.startsWith("pc-") ? openingDone(me) : row.slot.startsWith("back-") ? openingBack(me, told) : !row.items.length ? openingOffer(me, row.can_do?.waiting, told) : opening(me, told),
     save: ({ notes, turns }) => void update({ notes, transcript: turns }),
   });

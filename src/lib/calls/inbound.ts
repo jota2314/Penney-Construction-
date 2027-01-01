@@ -7,6 +7,7 @@ import { planContext } from "@/lib/tomorrow/propose";
 import { workDateAfter } from "@/lib/tomorrow/run";
 import { recentCalls } from "./log";
 import { callMode, callVoice, officePeople, reachable, type Reach } from "./look";
+import { askedSub } from "./sub-calls";
 import { canText } from "./texts";
 import { cameOf, canDo, isBoss, isOffice } from "./can";
 import { briefBoss, briefIn, type CallItem } from "./talk";
@@ -46,7 +47,7 @@ export async function takeInbound(admin: Admin, from: string, sid: string, vouch
   const at = new Date(), today = todayET(at), workDate = workDateAfter(today), phone = usPhone(from);
   const [ctx, rows] = await Promise.all([planContext(admin, { today, workDate }), recentCalls(admin, today, 0)]);
   const [people, office_] = await Promise.all([reachable(admin, ctx), officePeople(admin)]);
-  const who = phone ? people.find((p) => p.phone === phone) ?? office_.find((p) => p.phone === phone) ?? null : null;
+  const who = phone ? people.find((p) => p.phone === phone) ?? office_.find((p) => p.phone === phone) ?? (await askedSub(admin, phone).catch(() => null)) : null;
   const key = who?.key ?? `unknown:${phone ?? "hidden"}`;
   const calledIn = rows.filter((r) => r.slot.startsWith("in-"));
   if (calledIn.filter((r) => r.person_key === key).length >= callsADay(who, vouched)
